@@ -147,13 +147,24 @@ enum TiebaSquareAPI {
         try outer.skip(wire: field.wire)
       }
     }
-    let currentPage = pageInfo.map { Int($0.currentPage) } ?? requestedPage
-    let hasMore = pageInfo.map { $0.hasMore_p != 0 } ?? (forums.count >= requestedCount)
+    // 显式写法：旧版 Swift 编译器（Xcode 26.3）对 map + ?? 的推断会得到 Bool? 而报错
+    let currentPage: Int
+    let hasMore: Bool
+    let totalPage: Int
+    if let pageInfo {
+      currentPage = Int(pageInfo.currentPage)
+      hasMore = pageInfo.hasMore_p != 0
+      totalPage = Int(pageInfo.totalPage)
+    } else {
+      currentPage = requestedPage
+      hasMore = forums.count >= requestedCount
+      totalPage = 0
+    }
     return SquareForumsPage(
       items: forums,
       hasMore: hasMore,
       page: currentPage,
-      totalPage: pageInfo.map { Int($0.totalPage) } ?? 0
+      totalPage: totalPage
     )
   }
 

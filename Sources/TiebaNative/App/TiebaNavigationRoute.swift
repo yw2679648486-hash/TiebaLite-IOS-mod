@@ -227,14 +227,23 @@ public enum TiebaRouteTable {
         fromFavorites: params["fromFavorites"] == "1"
       )
     case "thread/[id]/subposts":
+      // 拆成独立语句：一个表达式里串太多 ?? 时旧版编译器（Xcode 26.3）会类型检查超时
+      let threadId: String = params["threadId"] ?? params["id"] ?? ""
+      let postId: String = params["postId"] ?? ""
+      let forumId: String = params["forumId"] ?? ""
+      let floorText: String = params["floor"] ?? ""
+      let floor: Int? = Int(floorText)
+      let threadAuthorId: String = params["threadAuthorId"] ?? ""
+      let forumName: String = params["forumName"] ?? ""
+      let threadTitle: String = params["threadTitle"] ?? ""
       return .subposts(
-        threadId: params["threadId"] ?? params["id"] ?? "",
-        postId: params["postId"] ?? "",
-        forumId: params["forumId"] ?? "",
-        floor: Int(params["floor"] ?? ""),
-        threadAuthorId: params["threadAuthorId"] ?? "",
-        forumName: params["forumName"] ?? "",
-        threadTitle: params["threadTitle"] ?? ""
+        threadId: threadId,
+        postId: postId,
+        forumId: forumId,
+        floor: floor,
+        threadAuthorId: threadAuthorId,
+        forumName: forumName,
+        threadTitle: threadTitle
       )
     case "thread/[id]/more":
       return .threadMore(
