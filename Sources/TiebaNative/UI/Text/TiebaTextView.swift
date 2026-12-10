@@ -141,8 +141,11 @@ open class TiebaTextView: UIView {
         let existingLayout: TiebaTextNodeLayout? = maybeView?.cachedLayout
         
         return { arguments in
-            let layout: TiebaTextNodeLayout
-            
+            // fork 兼容：Xcode 26.3 的编译器（CI 只能用 macos-15-intel）无法证明下面把 layout
+            // 交给返回闭包是安全的而报 "sending 'layout' risks causing data races"；新版编译器能证明。
+            // 用法与上游一致（只在调用方同一隔离域内应用），这里仅放宽这一个局部变量的静态检查。
+            nonisolated(unsafe) let layout: TiebaTextNodeLayout
+
             var updated = false
             if let existingLayout = existingLayout, existingLayout.constrainedSize == arguments.constrainedSize && existingLayout.maximumNumberOfLines == arguments.maximumNumberOfLines && existingLayout.truncationType == arguments.truncationType && existingLayout.explicitAlignment == arguments.alignment && existingLayout.lineSpacing.isEqual(to: arguments.lineSpacing) {
                 let stringMatch: Bool
