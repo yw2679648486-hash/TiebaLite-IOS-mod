@@ -803,7 +803,18 @@ extension TiebaForumAPI {
     } else {
       authorId = ""
     }
-    let author: Tieba_User? = thread.hasAuthor ? thread.author : userMap[authorId]
+    // fork：thread.author 可能只是带 id 的空壳（无昵称/头像），此时回落到 user_list，
+    // 否则卡片作者会显示成「吧友」。
+    let embedded: Tieba_User? = thread.hasAuthor ? thread.author : nil
+    let embeddedUsable = embedded.map { !$0.name.isEmpty || !$0.nameShow.isEmpty } ?? false
+    let author: Tieba_User?
+    if embeddedUsable {
+      author = embedded
+    } else if let listed = userMap[authorId] {
+      author = listed
+    } else {
+      author = embedded
+    }
     let authorName = author?.name ?? ""
     let authorNameShow: String = {
       if let show = author?.nameShow, !show.isEmpty { return show }

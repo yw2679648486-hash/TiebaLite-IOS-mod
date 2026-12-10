@@ -36,9 +36,14 @@ enum TiebaReplyAPI {
     guard !text.isEmpty, !threadId.isEmpty else { throw TiebaForumAPIError.invalidResponse }
     let tbs = try await TiebaSession.requireTbs()
 
+    let snapshot = TiebaBackgroundSnapshot.shared
+    let zid = snapshot.zid
     var common = TiebaForumAPI.commonRequest(clientVersion: postClientVersion)
     common.tbs = tbs
-    common.deviceScore = "1.0479"
+    common.deviceScore = deviceScore
+    common.zID = zid
+    common.userAgent = userAgent
+    common.applist = ""
     let commonBytes = [UInt8](try common.serializedData())
 
     let quoteId = (postId ?? "").isEmpty ? nil : postId
@@ -95,16 +100,94 @@ enum TiebaReplyAPI {
     body += presentZero(67) // is_show_bless
     let payload = Data(TiebaProtoWire.fieldMessage(1, body))
 
-    let data = try await TiebaForumAPI.protoPost(
-      path: "/c/c/post/add",
-      cmd: "309731&format=protobuf",
-      clientVersion: postClientVersion,
-      coalescingKey: nil,
-      allowRetry: false
-    ) { _ in
-      TiebaRawProtoMessage(payload: payload)
+    // 与 Android OFFICIAL_PROTOBUF_TIEBA_POST_API 对齐：公共参数也作为表单字段发送，
+    // 并对表单签名（Android 的 multipart 带 _client_version 时 SortAndSignInterceptor
+    // 会加 sign）。只带 stoken、不签名的读通道发帖时会被服务端「受理但吞掉」。
+    let cuid = TiebaForumAPI.cuidValue()
+    let clientId = TiebaForumAPI.clientIdValue()
+    let fields = formFields(snapshot: snapshot, cuid: cuid, clientId: clientId, zid: zid)
+    var cookie = "ka=open; CUID=\(cuid); TBBRAND=\(deviceModel)"
+    if !zid.isEmpty {
+      cookie = "BAIDUZID=\(zid); " + cookie
     }
+    let headers: [String: String] = [
+      "User-Agent": userAgent,
+      "Accept-Language": "zh-CN,zh;q=0.9",
+      "x_bd_data_type": "protobuf",
+      "Charset": "UTF-8",
+      "client_user_token": snapshot.uid,
+      "Cookie": cookie,
+      "cuid": cuid,
+      "cuid_galaxy2": cuid,
+      "cuid_gid": "",
+      "cuid_galaxy3": cuid,
+    ]
+    // 非幂等写：不重试。
+    let data = try await TiebaNativeClient.shared.postProto(
+      urlString: "https://tiebac.baidu.com/c/c/post/add?cmd=309731&format=protobuf",
+      headers: headers,
+      formFields: fields,
+      protoData: payload,
+      skipSign: false,
+      requestId: "native-addpost-\(UUID().uuidString)",
+      timeout: 20
+    )
     return try parse(data, fallbackThreadId: threadId)
+  }
+
+  private static let deviceModel = "SM-G9910"
+  private static let deviceScore = "1.0479"
+  private static let userAgent =
+    "Mozilla/5.0 (Linux; Android 12; SM-G9910 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/135.0.0.0 Mobile Safari/537.36 tieba/12.35.1.0"
+
+  /// Android 发帖通道 CommonParamInterceptor 加的表单字段（缺省公共参数 - _os_version
+  /// + 发帖专用参数）。身份值与 proto common 里的保持同一份（cuid / client_id）。
+  private static func formFields(
+    snapshot: TiebaBackgroundSnapshot,
+    cuid: String,
+    clientId: String,
+    zid: String
+  ) -> [[String]] {
+    let now = Int64(Date().timeIntervalSince1970 * 1000)
+    var fields: [[String]] = [
+      ["BDUSS", snapshot.bduss],
+      ["_client_id", clientId],
+      ["_client_type", "2"],
+      ["_client_version", postClientVersion],
+      ["_phone_imei", clientId],
+      ["model", deviceModel],
+      ["net_type", "1"],
+      ["timestamp", String(now)],
+      ["active_timestamp", String(now)],
+      ["android_id", ""],
+      ["brand", "samsung"],
+      ["c3_aid", cuid],
+      ["cmode", "1"],
+      ["cuid", cuid],
+      ["cuid_galaxy2", cuid],
+      ["cuid_gid", ""],
+      ["device_score", deviceScore],
+      ["event_day", TiebaForumAPI.eventDay()],
+      ["extra", ""],
+      ["first_install_time", String(now - 86_400_000 * 30)],
+      ["framework_ver", "3340042"],
+      ["from", "tieba"],
+      ["is_teenager", "0"],
+      ["last_update_time", String(now - 86_400_000)],
+      ["mac", "02:00:00:00:00:00"],
+      ["naws_game_ver", "1038000"],
+      ["oaid", "{\"id\":\"\",\"oaid\":\"\",\"aaid\":\"\",\"vaid\":\"\"}"],
+      ["personalized_rec_switch", "1"],
+      ["sample_id", clientId],
+      ["sdk_ver", "2.34.0"],
+      ["start_scheme", ""],
+      ["start_type", "1"],
+      ["z_id", zid],
+    ]
+    if !snapshot.stoken.isEmpty {
+      fields.append(["stoken", snapshot.stoken])
+    }
+    return fields
   }
 
   // MARK: - 编解码
@@ -120,24 +203,57 @@ enum TiebaReplyAPI {
   }
 
   /// AddPostResponse { Error error = 1; AddPostResponseData data = 2 }，
-  /// data { tid = 2; pid = 3; msg = 5; pre_msg = 6; ... }。
+  /// data { tid = 2; pid = 3; msg = 5; pre_msg = 6; info(PostAntiInfo) = 14;
+  ///        ext_msg = 18; toast = 19 }。
+  /// 成功的唯一判据是拿到 pid：没有 pid（要验证码 / 被拦截）一律按失败上抛，
+  /// 不能再显示「回复成功」。
   private static func parse(_ data: Data, fallbackThreadId: String) throws -> TiebaReplyResult {
     var reader = TiebaProtoReader(data)
     var threadId = ""
     var postId = ""
     var message = ""
-    var hasData = false
+    var preMessage = ""
+    var extMessage = ""
+    var needVcode = ""
+    var blockContent = ""
+    var toastText = ""
     while let field = try reader.nextField() {
       if field.field == 1, field.wire == 2 {
         try TiebaProtoChannel.throwIfError(try reader.readBytes())
       } else if field.field == 2, field.wire == 2 {
-        hasData = true
         var inner = TiebaProtoReader(try reader.readBytes())
         while let sub = try inner.nextField() {
           switch (sub.field, sub.wire) {
           case (2, 2): threadId = try inner.readString()
           case (3, 2): postId = try inner.readString()
           case (5, 2): message = try inner.readString()
+          case (6, 2): preMessage = try inner.readString()
+          case (18, 2): extMessage = try inner.readString()
+          case (14, 2):
+            var info = TiebaProtoReader(try inner.readBytes())
+            while let item = try info.nextField() {
+              switch (item.field, item.wire) {
+              case (3, 2): needVcode = try info.readString()
+              case (8, 2): blockContent = try info.readString()
+              default: try info.skip(wire: item.wire)
+              }
+            }
+          case (19, 2):
+            var toast = TiebaProtoReader(try inner.readBytes())
+            while let item = try toast.nextField() {
+              if item.field == 2, item.wire == 2 {
+                var content = TiebaProtoReader(try toast.readBytes())
+                while let part = try content.nextField() {
+                  if part.field == 1, part.wire == 2 {
+                    toastText += try content.readString()
+                  } else {
+                    try content.skip(wire: part.wire)
+                  }
+                }
+              } else {
+                try toast.skip(wire: item.wire)
+              }
+            }
           default: try inner.skip(wire: sub.wire)
           }
         }
@@ -145,11 +261,27 @@ enum TiebaReplyAPI {
         try reader.skip(wire: field.wire)
       }
     }
-    guard hasData else { throw TiebaForumAPIError.invalidResponse }
+    let pid = postId.trimmingCharacters(in: .whitespaces)
+    guard pid.isEmpty == false, pid != "0" else {
+      var reason = ""
+      if needVcode == "1" {
+        reason = "贴吧要求输入验证码，暂不支持在本 App 内完成。可以先在官方客户端或网页版发一次。"
+      }
+      for candidate in [blockContent, toastText, preMessage, extMessage, message]
+      where reason.isEmpty && candidate.isEmpty == false {
+        reason = candidate
+      }
+      throw TiebaReplyError(message: reason.isEmpty ? "服务器没有返回楼层号，回复可能未发出" : reason)
+    }
     return TiebaReplyResult(
       threadId: threadId.isEmpty ? fallbackThreadId : threadId,
-      postId: postId,
+      postId: pid,
       message: message
     )
   }
+}
+
+struct TiebaReplyError: LocalizedError, Sendable {
+  let message: String
+  var errorDescription: String? { message }
 }

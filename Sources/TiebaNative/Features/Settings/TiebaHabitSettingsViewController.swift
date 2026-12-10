@@ -120,7 +120,7 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
     "filterAdThreads", "filterDeletedThreads", "filterReplyFeedCards", "imageFadeIn",
     "searchImageRatio", "searchImagePortrait916", "searchCardTwoLine", "cardContentFlush",
     "collectSeeLz", "collectDescSort",
-    "exploreShowFollowedForums", "exploreShowHot",
+    "exploreShowFollowedForums", "exploreShowHot", "exploreShowConcern", "exploreShowSquare",
   ]
 
   private let page: Page
@@ -185,6 +185,8 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
     setFlag("collectDescSort", default: false)
     setFlag("exploreShowFollowedForums", default: true)
     setFlag("exploreShowHot", default: true)
+    setFlag("exploreShowConcern", default: true)
+    setFlag("exploreShowSquare", default: true)
     form.setValue(
       id: "startTab",
       value: TiebaPreferences.string(
@@ -277,13 +279,17 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
       // fork 新增（与 Android 版同名同义）：动态页的分栏开关。
       TiebaFormSection(
         title: "动态页",
-        footer: "改动在下次打开 App 时生效。",
+        footer: "「推荐」栏始终显示。改动在下次打开 App 时生效。",
         rows: [
+          toggle(
+            "exploreShowConcern", "显示「关注」栏", "person.2.fill", default: true),
           toggle(
             "exploreShowFollowedForums", "显示「关注吧」栏", "star.fill", default: true,
             subtitle: "只看已关注的吧里的新帖和有新回复的帖子"),
           toggle(
             "exploreShowHot", "显示「热榜」栏", "flame.fill", default: true),
+          toggle(
+            "exploreShowSquare", "显示「广场」栏", "square.grid.2x2.fill", default: true),
         ]
       ),
       TiebaFormSection(

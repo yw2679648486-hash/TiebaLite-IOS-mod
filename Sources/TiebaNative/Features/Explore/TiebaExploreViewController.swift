@@ -13,21 +13,28 @@
 import UIKit
 
 final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, TiebaNativeScreen {
-  /// fork：分栏随设置增减（「关注吧」「热榜」可关），在创建时读一次偏好。
+  /// fork：分栏随设置增减（「关注」「关注吧」「热榜」「广场」可关，「推荐」常驻），
+  /// 在创建时读一次偏好。
+  private let showConcernTab = TiebaPreferenceSnapshot.bool("exploreShowConcern", default: true)
   private let showFollowedForumsTab = TiebaPreferenceSnapshot.bool("exploreShowFollowedForums", default: true)
   private let showHotTab = TiebaPreferenceSnapshot.bool("exploreShowHot", default: true)
+  private let showSquareTab = TiebaPreferenceSnapshot.bool("exploreShowSquare", default: true)
   private lazy var segmentEntries: [(title: String, controller: UIViewController)] = {
     var entries: [(title: String, controller: UIViewController)] = [
       (title: "推荐", controller: self.personalized),
-      (title: "关注", controller: self.concern),
     ]
+    if self.showConcernTab {
+      entries.append((title: "关注", controller: self.concern))
+    }
     if self.showFollowedForumsTab {
       entries.append((title: "关注吧", controller: self.followedForums))
     }
     if self.showHotTab {
       entries.append((title: "热榜", controller: self.hot))
     }
-    entries.append((title: "广场", controller: self.square))
+    if self.showSquareTab {
+      entries.append((title: "广场", controller: self.square))
+    }
     return entries
   }()
   private lazy var segmented = TiebaExploreSegmentedControl(titles: segmentEntries.map { $0.title })
