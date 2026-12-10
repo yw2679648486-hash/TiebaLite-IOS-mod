@@ -51,8 +51,9 @@ jobs:
     #   - uses: maxim-lobanov/setup-xcode@v1
     #     with:
     #       xcode-version: '26.2.0'
-    # macos-26 机器长期排不上队（GitHub 提示 arm64 容量紧张），改用 macos-15 + 镜像里自带的 Xcode 26
-    runs-on: macos-15
+    # GitHub 的 macOS arm64 机器（macos-26 / macos-15）长期分配不到（容量紧张），
+    # 改用 Intel 版 macos-15 + 镜像里自带的 Xcode 26；产物仍是 arm64 真机 IPA
+    runs-on: macos-15-intel
     timeout-minutes: 120
     # 并发键放在 job 级：同一 ref 的构建串行，不会互相取消。
     concurrency:
