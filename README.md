@@ -5,6 +5,7 @@
 **第三方百度贴吧 iOS 客户端** ；最低 iOS 17
 
 > 本仓库 fork 自 [toamdou/TiebaLite-IOS](https://github.com/toamdou/TiebaLite-IOS)，用于个人定制，按 GPL-3.0 发布。
+> fork 新增（移植自 Android TiebaLite）：回帖 / 回复楼层 / 楼中楼回复（纯文字）、动态页「关注吧」栏（只看关注的吧里的新帖）、动态页分栏开关（习惯设置 → 首页与列表）。
 
 [![Build iOS Unsigned IPA](https://github.com/toamdou/TiebaLite-IOS/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/toamdou/TiebaLite-IOS/actions/workflows/build-ipa.yml)
 ![Version](https://img.shields.io/badge/version-2.2.0-208AEF)

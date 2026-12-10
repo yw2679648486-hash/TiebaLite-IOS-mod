@@ -372,6 +372,46 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       sort = next
       TiebaSceneHaptics.fire("toggle")
       reloadReplies()
+    case .reply:
+      presentReplyComposer(replyTo: post)
+    }
+  }
+
+  // MARK: - 回复（fork 新增）
+
+  /// post = nil 或主贴 ⇒ 回复主题帖；其它楼 ⇒ 回复该楼（服务端记为该楼的楼中楼）。
+  func presentReplyComposer(replyTo post: TiebaThreadPost?) {
+    guard requireLogin() else { return }
+    guard let thread else {
+      TiebaStatusPill.shared.show(message: "帖子还没加载完，请稍候", style: .info)
+      return
+    }
+    var floorPost: TiebaThreadPost?
+    if let post, post.id.isEmpty == false, post.id != mainPost?.id {
+      floorPost = post
+    }
+    let title: String
+    if let floorPost {
+      let floorText = floorPost.floor > 0 ? "\(floorPost.floor)楼 " : ""
+      title = "回复 \(floorText)\(floorPost.displayName)"
+    } else {
+      title = "回复楼主"
+    }
+    let target = TiebaReplyComposerViewController.Target(
+      forumId: thread.forumId,
+      forumName: thread.forumName,
+      threadId: threadId,
+      postId: floorPost?.id,
+      subPostId: nil,
+      replyUserId: floorPost?.authorId,
+      replyUserName: nil,
+      replyUserPortrait: nil,
+      title: title
+    )
+    TiebaSceneHaptics.fire("sheet-present")
+    TiebaReplyComposerViewController.present(target: target, from: presenterViewController) { [weak self] _ in
+      TiebaStatusPill.shared.show(message: "回复成功", style: .success)
+      self?.reloadReplies()
     }
   }
 }

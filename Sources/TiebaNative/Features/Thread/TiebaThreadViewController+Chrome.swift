@@ -86,6 +86,8 @@ final class TiebaThreadForumAvatarItem: UIView {
 
 final class TiebaThreadFloatingBar: UIView {
   enum Action {
+    /// 回复主题帖（fork 新增）。
+    case reply
     case copyLink
     case agree
     case collect
@@ -106,6 +108,7 @@ final class TiebaThreadFloatingBar: UIView {
   private static let heartIcon = UIImage(systemName: "heart", withConfiguration: agreeSymbolConfig)
   private static let starFillIcon = UIImage(systemName: "star.fill")
   private static let starIcon = UIImage(systemName: "star")
+  private let replyButton = TiebaThreadFloatingBar.makeButton("bubble.left")
   private let copyButton = TiebaThreadFloatingBar.makeButton("link")
   // 点赞图标与计数水平并排（不再上下堆叠：纵向排布在大字号下会顶出 54pt 胶囊顶边）。
   private let agreeButton = TiebaThreadFloatingBar.makeButton(nil)
@@ -146,7 +149,7 @@ final class TiebaThreadFloatingBar: UIView {
     buttonStack.axis = .horizontal
     buttonStack.distribution = .fillEqually
     buttonStack.alignment = .center
-    for button in [copyButton, agreeButton, collectButton, moreButton] {
+    for button in [replyButton, copyButton, agreeButton, collectButton, moreButton] {
       button.heightAnchor.constraint(equalToConstant: 44).isActive = true
       buttonStack.addArrangedSubview(button)
     }
@@ -160,11 +163,12 @@ final class TiebaThreadFloatingBar: UIView {
     agreeCount.textAlignment = .center
     agreeCount.isUserInteractionEnabled = false
     addSubview(agreeCount)
+    replyButton.addTarget(self, action: #selector(handleReply), for: .touchUpInside)
     copyButton.addTarget(self, action: #selector(handleCopy), for: .touchUpInside)
     agreeButton.addTarget(self, action: #selector(handleAgree), for: .touchUpInside)
     collectButton.addTarget(self, action: #selector(handleCollect), for: .touchUpInside)
     moreButton.addTarget(self, action: #selector(handleMore), for: .touchUpInside)
-    for button in [copyButton, agreeButton, collectButton, moreButton] {
+    for button in [replyButton, copyButton, agreeButton, collectButton, moreButton] {
       button.addTarget(self, action: #selector(handlePressDown(_:)), for: [.touchDown, .touchDragEnter])
       button.addTarget(
         self,
@@ -203,6 +207,8 @@ final class TiebaThreadFloatingBar: UIView {
     collectButton.tintColor = isCollected ? UIColor.systemYellow : palette.text
     collectHighlight.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.14)
     collectHighlight.isHidden = isCollected == false
+    replyButton.tintColor = palette.text
+    replyButton.accessibilityLabel = "回复"
     copyButton.tintColor = palette.text
     moreButton.tintColor = palette.text
     agreeCount.font = TiebaFont.tabular(agreeCount.font)
@@ -397,6 +403,7 @@ final class TiebaThreadFloatingBar: UIView {
     )
   }
 
+  @objc private func handleReply() { onAction?(.reply) }
   @objc private func handleCopy() { onAction?(.copyLink) }
   @objc private func handleAgree() { onAction?(.agree) }
   @objc private func handleCollect() { onAction?(.collect) }

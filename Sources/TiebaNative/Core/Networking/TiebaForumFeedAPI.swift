@@ -62,7 +62,8 @@ enum TiebaForumFeedAPI {
     page: Int,
     sortType: Int,
     isGood: Bool,
-    classifyId: String?
+    classifyId: String?,
+    allowCachedSeed: Bool = true
   ) async throws -> TiebaForumFeedPage {
     let scope = cacheScope(
       forumName: forumName,
@@ -71,7 +72,8 @@ enum TiebaForumFeedAPI {
       isGood: isGood,
       classifyId: classifyId
     )
-    if TiebaPageCache.shared.takeInitialSeed(scope: scope),
+    // allowCachedSeed=false（fork「关注吧」信息流）：要的是最新帖子，不吃首访缓存。
+    if allowCachedSeed, TiebaPageCache.shared.takeInitialSeed(scope: scope),
        let entry = await TiebaPageCache.shared.load(
          scope: scope,
          maxStale: TiebaPageCacheKind.forum.maxStale

@@ -755,6 +755,41 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       TiebaNavigator.shared.navigate(.user(uid: uid))
     case .toggleSeeLz, .selectSort:
       break
+    case .reply:
+      presentReplyComposer(replyTo: post)
+    }
+  }
+
+  // MARK: - 回复（fork 新增）
+
+  /// subPost = nil ⇒ 回复本楼；否则回复该条楼中楼（正文带「回复 某人 :」前缀）。
+  private func presentReplyComposer(replyTo subPost: TiebaThreadPost?) {
+    guard requireLogin() else { return }
+    guard postId.isEmpty == false, threadId.isEmpty == false else { return }
+    let resolvedForumName = forumName
+    let title: String
+    if let subPost {
+      title = "回复 \(subPost.displayName)"
+    } else {
+      title = displayFloor.isEmpty ? "回复本楼" : "回复 \(displayFloor)楼"
+    }
+    let target = TiebaReplyComposerViewController.Target(
+      forumId: forumId,
+      forumName: resolvedForumName,
+      threadId: threadId,
+      postId: postId,
+      subPostId: subPost?.id,
+      replyUserId: subPost?.authorId ?? floorPost?.authorId,
+      replyUserName: subPost?.displayName,
+      replyUserPortrait: subPost?.authorPortrait,
+      title: title
+    )
+    TiebaSceneHaptics.fire("sheet-present")
+    TiebaReplyComposerViewController.present(target: target, from: presenterViewController) { [weak self] _ in
+      guard let self else { return }
+      self.pill.showResult(success: true, text: "回复成功")
+      self.isUserRefresh = true
+      self.reload()
     }
   }
 
@@ -786,6 +821,8 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       TiebaLinkOpener.open(url)
     case .delete, .subPosts, .toggleSeeLz, .selectSort:
       break
+    case .reply:
+      presentReplyComposer(replyTo: nil)
     }
   }
 
@@ -972,6 +1009,16 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     item.accessibilityHint = "返回帖子详情上下文"
     item.primaryAction = UIAction { [weak self] _ in self?.openThread() }
     item.tintColor = TiebaChromeTheme.current.navTint
-    return [item]
+    // fork 新增：回复本楼。
+    let replyItem = UIBarButtonItem(
+      image: UIImage(systemName: "bubble.left"),
+      style: .plain,
+      target: nil,
+      action: nil
+    )
+    replyItem.accessibilityLabel = "回复本楼"
+    replyItem.primaryAction = UIAction { [weak self] _ in self?.presentReplyComposer(replyTo: nil) }
+    replyItem.tintColor = TiebaChromeTheme.current.navTint
+    return [item, replyItem]
   }
 }

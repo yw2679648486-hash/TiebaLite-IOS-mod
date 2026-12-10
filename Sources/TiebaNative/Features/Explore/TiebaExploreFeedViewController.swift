@@ -16,15 +16,27 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
   enum Segment: String {
     case personalized
     case concern
+    /// 「关注吧」：只看已关注的吧（fork 新增，见 TiebaFollowedForumFeed）。
+    case followedForums
+
+    var keyPrefix: String {
+      switch self {
+      case .personalized: return "rec"
+      case .concern: return "concern"
+      case .followedForums: return "followed"
+      }
+    }
+
+    var requiresLogin: Bool { self != .personalized }
   }
 
   let segment: Segment
   let list = TiebaKindListContentView()
-  /// 整页发布驱动（页键 = explore-<rec|concern>-<seq>）：测量在后台，旧页后到
+  /// 整页发布驱动（页键 = explore-<rec|concern|followed>-<seq>）：测量在后台，旧页后到
   /// 不覆盖新页。
   lazy var driver = TiebaRowPageDriver(
     list: list,
-    keyPrefix: "explore-\(segment == .personalized ? "rec" : "concern")"
+    keyPrefix: "explore-\(segment.keyPrefix)"
   )
   let stateView = TiebaStateContentView()
   /// 供发现页 chrome 收缩的只读滚动位置；更新只做一次标量赋值与阈值通知。
@@ -149,7 +161,7 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
   /// 用户口径：列表不因聚焦自动刷新、更不该让人丢阅读位置；新数据只由显式动作拉
   /// （下拉刷新、底栏重选、错误页重试）。这里只做零网络的本地回推。
   func handleFocus() {
-    guard segment != .concern || isLoggedIn else { return }
+    guard segment.requiresLogin == false || isLoggedIn else { return }
     // 偏好（字号/隐藏媒体/时间格式/屏蔽词）可能已变：行指纹变了才整页重测。
     republishIfPreferencesChanged()
     // D2-3：列表不再整体隐藏（空态改覆盖层），改以状态层是否可见判断何时让位给正文。

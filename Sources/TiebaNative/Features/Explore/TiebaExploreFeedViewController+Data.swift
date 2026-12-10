@@ -10,7 +10,7 @@ extension TiebaExploreFeedViewController {
       list.endRefreshing()
       return
     }
-    if segment == .concern, !isLoggedIn {
+    if segment.requiresLogin, !isLoggedIn {
       cancelPendingTopAnchorRefresh()
       list.endRefreshing()
       showState(.login(text: "请先登录", secondary: "登录后查看关注动态"), animated: true)
@@ -28,7 +28,18 @@ extension TiebaExploreFeedViewController {
       do {
         let result = try await fetch(page: 1)
         pageTag = result.pageTag
-        items = result.items
+        if segment == .followedForums {
+          // 「关注吧」刷新只返回新帖/有新回复的帖（同 Android）：新的顶到最前，
+          // 旧的留在下面；没有新内容就保持原列表并提示。
+          let freshIds = Set(result.items.map(\.id))
+          let kept = items.filter { freshIds.contains($0.id) == false }
+          items = result.items + kept
+          if result.items.isEmpty, kept.isEmpty == false {
+            TiebaStatusPill.shared.show(message: "暂无新动态", style: .info)
+          }
+        } else {
+          items = result.items
+        }
         hasMore = result.hasMore
         page = 2
         lastLoadedAt = Date()
@@ -110,6 +121,16 @@ extension TiebaExploreFeedViewController {
       result.items = TiebaFeedFilter.visible(page1.items, filterAds: filterAds)
       result.hasMore = page1.hasMore
       result.pageTag = page1.pageTag
+    case .followedForums:
+      guard isLoggedIn else { return result }
+      let feed: TiebaFollowedForumFeed.Page
+      if page == 1 {
+        feed = try await TiebaFollowedForumFeed.shared.refresh()
+      } else {
+        feed = try await TiebaFollowedForumFeed.shared.loadMore()
+      }
+      result.items = TiebaFeedFilter.visible(feed.items, filterAds: filterAds)
+      result.hasMore = feed.hasMore
     }
     return result
   }

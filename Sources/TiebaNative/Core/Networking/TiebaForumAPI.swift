@@ -424,6 +424,7 @@ enum TiebaForumAPI {
     extraHeaders: [String: String] = [:],
     clientVersion: String = clientVersion,
     coalescingKey: String? = nil,
+    allowRetry: Bool = true,
     makeRequest: (Tieba_CommonRequest) -> R
   ) async throws -> Data {
     let snapshot = TiebaBackgroundSnapshot.shared
@@ -473,7 +474,8 @@ enum TiebaForumAPI {
         )
       } catch {
         attempt += 1
-        guard attempt <= 2, shouldRetryRead(error) else { throw error }
+        // allowRetry=false：发帖等非幂等写接口（fork 新增），一次失败直接上抛。
+        guard allowRetry, attempt <= 2, shouldRetryRead(error) else { throw error }
         // 300ms、900ms + 抖动：多页面同时重试不会叠成一个尖峰。
         let base = attempt == 1 ? 0.3 : 0.9
         try? await Task.sleep(nanoseconds: UInt64((base + Double.random(in: 0...0.25)) * 1e9))

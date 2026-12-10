@@ -154,6 +154,9 @@ extension TiebaPostRowView {
     guard TiebaDecelerationGuard.shouldAllowLongPress(at: point, in: self) else { return }
     TiebaSceneHaptics.fire("long-press")
     rowBlankMenu = UIMenu(children: [
+      UIAction(title: "回复", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in
+        self?.onEvent?(.reply)
+      },
       UIAction(title: "复制内容", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
         self?.onEvent?(.copyContent)
       },
@@ -187,6 +190,9 @@ extension TiebaPostRowView {
   @objc func handleMenu() {
     TiebaSceneHaptics.fire("sheet-present")
     let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+    sheet.addAction(UIAlertAction(title: "回复", style: .default) { [weak self] _ in
+      self?.onEvent?(.reply)
+    })
     sheet.addAction(UIAlertAction(title: "复制内容", style: .default) { [weak self] _ in
       self?.onEvent?(.copyContent)
     })

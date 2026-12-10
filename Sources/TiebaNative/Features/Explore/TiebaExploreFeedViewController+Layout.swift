@@ -54,7 +54,9 @@ extension TiebaExploreFeedViewController {
     .empty(
       image: "tray",
       text: "暂无内容",
-      secondary: segment == .personalized ? "去关注一些贴吧获取推荐" : "暂无关注动态",
+      secondary: segment == .personalized
+        ? "去关注一些贴吧获取推荐"
+        : (segment == .followedForums ? "关注的吧里暂时没有新帖" : "暂无关注动态"),
       retryTitle: "刷新"
     )
   }

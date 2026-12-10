@@ -10,6 +10,8 @@ extension TiebaThreadViewController {
 
   func handleBarAction(_ action: TiebaThreadFloatingBar.Action) {
     switch action {
+    case .reply:
+      presentReplyComposer(replyTo: nil)
     case .copyLink:
       TiebaSceneHaptics.fire("press")
       copyLink(postId: nil)

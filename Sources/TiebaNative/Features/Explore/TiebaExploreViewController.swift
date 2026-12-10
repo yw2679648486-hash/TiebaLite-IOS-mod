@@ -13,7 +13,24 @@
 import UIKit
 
 final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, TiebaNativeScreen {
-  private let segmented = TiebaExploreSegmentedControl(titles: ["推荐", "关注", "热榜", "广场"])
+  /// fork：分栏随设置增减（「关注吧」「热榜」可关），在创建时读一次偏好。
+  private let showFollowedForumsTab = TiebaPreferenceSnapshot.bool("exploreShowFollowedForums", default: true)
+  private let showHotTab = TiebaPreferenceSnapshot.bool("exploreShowHot", default: true)
+  private lazy var segmentEntries: [(title: String, controller: UIViewController)] = {
+    var entries: [(title: String, controller: UIViewController)] = [
+      (title: "推荐", controller: self.personalized),
+      (title: "关注", controller: self.concern),
+    ]
+    if self.showFollowedForumsTab {
+      entries.append((title: "关注吧", controller: self.followedForums))
+    }
+    if self.showHotTab {
+      entries.append((title: "热榜", controller: self.hot))
+    }
+    entries.append((title: "广场", controller: self.square))
+    return entries
+  }()
+  private lazy var segmented = TiebaExploreSegmentedControl(titles: segmentEntries.map { $0.title })
   /// 顶部静态渐隐面纱：零实时模糊开销，让列表文字平滑溶入悬浮分段胶囊下方。
   private let topFadeVeil = UIView()
   private let topFadeGradient = CAGradientLayer()
@@ -22,9 +39,10 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
 
   private let personalized = TiebaExploreFeedViewController(segment: .personalized)
   private let concern = TiebaExploreFeedViewController(segment: .concern)
+  private let followedForums = TiebaExploreFeedViewController(segment: .followedForums)
   private let hot = TiebaHotListViewController()
   private let square = TiebaSquareViewController()
-  private var segments: [UIViewController] { [personalized, concern, hot, square] }
+  private lazy var segments: [UIViewController] = segmentEntries.map { $0.controller }
 
   private var activeIndex = 0
   private var lastPagerSize: CGSize = .zero

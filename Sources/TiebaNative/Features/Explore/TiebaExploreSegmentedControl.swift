@@ -64,8 +64,10 @@ final class TiebaExploreSegmentedControl: UIControl, UIGestureRecognizerDelegate
 
   init(titles: [String]) {
     if titles.isEmpty { fatalError("分段控件至少需要一个 segment") }
+    // fork：5 个分段时收窄左右内边距，窄屏也放得下「关注吧」。
+    let compact = titles.count >= 5
     self.buttons = titles.enumerated().map { index, title in
-      Self.makeButton(title: title, index: index)
+      Self.makeButton(title: title, index: index, compact: compact)
     }
     super.init(frame: .zero)
     translatesAutoresizingMaskIntoConstraints = false
@@ -335,11 +337,12 @@ final class TiebaExploreSegmentedControl: UIControl, UIGestureRecognizerDelegate
     addGestureRecognizer(panGesture)
   }
 
-  private static func makeButton(title: String, index: Int) -> UIButton {
+  private static func makeButton(title: String, index: Int, compact: Bool = false) -> UIButton {
     var config = UIButton.Configuration.plain()
     config.title = title
     config.image = nil
-    config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12)
+    let side: CGFloat = compact ? 6 : 12
+    config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: side, bottom: 0, trailing: side)
     config.baseForegroundColor = unselectedTextColor
     config.titleLineBreakMode = .byTruncatingTail
     config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
