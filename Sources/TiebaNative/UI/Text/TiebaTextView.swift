@@ -137,14 +137,17 @@ open class TiebaTextView: UIView {
         )
     }
     
+    /// 仅供 asyncLayout 把非 Sendable 的 layout 带进主线程 apply 闭包（见下方注释）
+    private struct TiebaUncheckedSendableBox<T>: @unchecked Sendable {
+        let value: T
+        init(_ value: T) { self.value = value }
+    }
+
     public static func asyncLayout(_ maybeView: TiebaTextView?) -> (TiebaTextNodeLayoutArguments) -> (TiebaTextNodeLayout, () -> TiebaTextView) {
         let existingLayout: TiebaTextNodeLayout? = maybeView?.cachedLayout
         
         return { arguments in
-            // fork 兼容：Xcode 26.3 的编译器（CI 只能用 macos-15-intel）无法证明下面把 layout
-            // 交给返回闭包是安全的而报 "sending 'layout' risks causing data races"；新版编译器能证明。
-            // 用法与上游一致（只在调用方同一隔离域内应用），这里仅放宽这一个局部变量的静态检查。
-            nonisolated(unsafe) let layout: TiebaTextNodeLayout
+            let layout: TiebaTextNodeLayout
 
             var updated = false
             if let existingLayout = existingLayout, existingLayout.constrainedSize == arguments.constrainedSize && existingLayout.maximumNumberOfLines == arguments.maximumNumberOfLines && existingLayout.truncationType == arguments.truncationType && existingLayout.explicitAlignment == arguments.alignment && existingLayout.lineSpacing.isEqual(to: arguments.lineSpacing) {
@@ -181,8 +184,13 @@ open class TiebaTextView: UIView {
             }
             
             let view = maybeView ?? TiebaTextView()
-            
+
+            // fork 兼容：Xcode 26.3 的编译器（CI 只能用 macos-15-intel）报
+            // "task-isolated 'layout' is captured by a main actor-isolated closure"；新版编译器能证明安全。
+            // 用法与上游一致（apply 闭包由调用方在主线程执行），这里仅把 layout 装箱带进闭包。
+            let layoutBox = TiebaUncheckedSendableBox(layout)
             return (layout, {
+                let layout = layoutBox.value
                 view.cachedLayout = layout
                 if updated {
                     if layout.size.width.isZero && layout.size.height.isZero {
