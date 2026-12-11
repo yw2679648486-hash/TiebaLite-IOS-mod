@@ -1,9 +1,11 @@
-// 回复输入框（fork 新增，移植自 Android TiebaLite 的 ReplyPage，先支持纯文字）。
+// 回复输入框（fork 新增，移植自 Android TiebaLite 的 ReplyPage）。
 //
-// 底部 sheet：标题行（回复对象 + 发送）+ 多行输入。发送走 TiebaReplyAPI.addPost，
-// 成功后收起 sheet 并回调宿主刷新；失败留在 sheet 里、保留已输入的文字。
-// 楼中楼里回复某条子回复时，正文按官方格式加前缀「回复 #(reply, portrait, 名字) :」
-// （与 Android ReplyPage 相同）。
+// 底部 sheet：标题行（回复对象 + 发送）+ 多行输入 + 工具条（表情 / 图片）。
+// - 表情：面板替换键盘，点选插入 `#(名字)`（TiebaEmoticonPanel）。
+// - 图片：只有回主题帖可以带图（与 Android 和官方一致，楼中楼不支持），最多 9 张；
+//   发送时先逐张上传（TiebaImageUploadAPI），再把 `#(pic,id,宽,高)` 接在正文后面。
+// 发送走 TiebaReplyAPI.addPost，成功后收起 sheet 并回调宿主刷新；失败留在 sheet 里。
+// 楼中楼里回复某条子回复时，正文按官方格式加前缀「回复 #(reply, portrait, 名字) :」。
 import UIKit
 
 final class TiebaReplyComposerViewController: UIViewController, UITextViewDelegate {
@@ -22,6 +24,8 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     var title: String
   }
 
+  private static let maxImages = 9
+
   private let target: Target
   private let onSuccess: (TiebaReplyResult) -> Void
   private let titleLabel = UILabel()
@@ -30,13 +34,31 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   private let spinner = UIActivityIndicatorView(style: .medium)
   private let textView = UITextView()
   private let placeholderLabel = UILabel()
+  private let toolbar = UIStackView()
+  private let emoticonButton = UIButton(type: .system)
+  private let imageButton = UIButton(type: .system)
+  private let statusLabel = UILabel()
+  private let imageStrip = UIScrollView()
+  private let imageStack = UIStackView()
+  private lazy var emoticonPanel: TiebaEmoticonPanel = {
+    let panel = TiebaEmoticonPanel(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 280))
+    panel.onSelect = { [weak self] token in self?.insertText(token) }
+    panel.onDelete = { [weak self] in self?.textView.deleteBackward() }
+    return panel
+  }()
   private var isSending = false
+  private var showingEmoticons = false
+  /// 已选图片（缓存目录里的 JPEG file:// URL）。
+  private var images: [URL] = []
 
   /// 同一回复对象的未发送草稿（关掉 sheet 再打开不丢字）。
   private static var drafts: [String: String] = [:]
   private var draftKey: String {
     "\(target.threadId)_\(target.postId ?? "")_\(target.subPostId ?? "")"
   }
+
+  /// 只有回主题帖能带图。
+  private var allowsImages: Bool { (target.postId ?? "").isEmpty }
 
   init(target: Target, onSuccess: @escaping (TiebaReplyResult) -> Void) {
     self.target = target
@@ -93,7 +115,13 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     placeholderLabel.textColor = .placeholderText
     placeholderLabel.isUserInteractionEnabled = false
 
-    for subview in [cancelButton, titleLabel, sendButton, spinner, textView, placeholderLabel] as [UIView] {
+    configureToolbar()
+    configureImageStrip()
+
+    let subviews: [UIView] = [
+      cancelButton, titleLabel, sendButton, spinner, textView, placeholderLabel, imageStrip, toolbar,
+    ]
+    for subview in subviews {
       subview.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(subview)
     }
@@ -112,11 +140,59 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       textView.topAnchor.constraint(equalTo: cancelButton.bottomAnchor, constant: 12),
       textView.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
       textView.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
-      textView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -12),
+      textView.bottomAnchor.constraint(equalTo: imageStrip.topAnchor, constant: -8),
       placeholderLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor, constant: 13),
       placeholderLabel.topAnchor.constraint(equalTo: textView.topAnchor, constant: 12),
+      imageStrip.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
+      imageStrip.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
+      imageStrip.bottomAnchor.constraint(equalTo: toolbar.topAnchor, constant: -4),
+      toolbar.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 12),
+      toolbar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
+      toolbar.heightAnchor.constraint(equalToConstant: 40),
+      toolbar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -4),
     ])
+    imageStripHeight = imageStrip.heightAnchor.constraint(equalToConstant: 0)
+    imageStripHeight?.isActive = true
     updateState()
+  }
+
+  private var imageStripHeight: NSLayoutConstraint?
+
+  private func configureToolbar() {
+    toolbar.axis = .horizontal
+    toolbar.alignment = .center
+    toolbar.spacing = 4
+    emoticonButton.setImage(UIImage(systemName: "face.smiling"), for: .normal)
+    emoticonButton.accessibilityLabel = "表情"
+    emoticonButton.addTarget(self, action: #selector(handleToggleEmoticons), for: .touchUpInside)
+    imageButton.setImage(UIImage(systemName: "photo"), for: .normal)
+    imageButton.accessibilityLabel = "图片"
+    imageButton.addTarget(self, action: #selector(handleAddImage), for: .touchUpInside)
+    imageButton.isHidden = allowsImages == false
+    statusLabel.font = .preferredFont(forTextStyle: .footnote)
+    statusLabel.textColor = .secondaryLabel
+    statusLabel.textAlignment = .right
+    for button in [emoticonButton, imageButton] {
+      button.widthAnchor.constraint(equalToConstant: 40).isActive = true
+      button.heightAnchor.constraint(equalToConstant: 40).isActive = true
+      toolbar.addArrangedSubview(button)
+    }
+    toolbar.addArrangedSubview(statusLabel)
+  }
+
+  private func configureImageStrip() {
+    imageStrip.showsHorizontalScrollIndicator = false
+    imageStack.axis = .horizontal
+    imageStack.spacing = 8
+    imageStack.translatesAutoresizingMaskIntoConstraints = false
+    imageStrip.addSubview(imageStack)
+    NSLayoutConstraint.activate([
+      imageStack.topAnchor.constraint(equalTo: imageStrip.contentLayoutGuide.topAnchor),
+      imageStack.leadingAnchor.constraint(equalTo: imageStrip.contentLayoutGuide.leadingAnchor),
+      imageStack.trailingAnchor.constraint(equalTo: imageStrip.contentLayoutGuide.trailingAnchor),
+      imageStack.bottomAnchor.constraint(equalTo: imageStrip.contentLayoutGuide.bottomAnchor),
+      imageStack.heightAnchor.constraint(equalTo: imageStrip.frameLayoutGuide.heightAnchor),
+    ])
   }
 
   override func viewDidAppear(_ animated: Bool) {
@@ -139,36 +215,167 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   private func updateState() {
     placeholderLabel.isHidden = textView.text.isEmpty == false
-    sendButton.isEnabled = trimmedText.isEmpty == false && isSending == false
+    let hasContent = trimmedText.isEmpty == false || images.isEmpty == false
+    sendButton.isEnabled = hasContent && isSending == false
     sendButton.alpha = isSending ? 0 : 1
     textView.isEditable = isSending == false
     cancelButton.isEnabled = isSending == false
-    isModalInPresentation = isSending || trimmedText.isEmpty == false
+    emoticonButton.isEnabled = isSending == false
+    imageButton.isEnabled = isSending == false && images.count < Self.maxImages
+    isModalInPresentation = isSending || hasContent
+    if isSending == false {
+      statusLabel.text = images.isEmpty ? nil : "\(images.count)/\(Self.maxImages) 张图片"
+    }
   }
+
+  // MARK: - 表情
+
+  @objc private func handleToggleEmoticons() {
+    showingEmoticons.toggle()
+    textView.inputView = showingEmoticons ? emoticonPanel : nil
+    emoticonButton.setImage(
+      UIImage(systemName: showingEmoticons ? "keyboard" : "face.smiling"), for: .normal)
+    emoticonButton.accessibilityLabel = showingEmoticons ? "键盘" : "表情"
+    if textView.isFirstResponder {
+      textView.reloadInputViews()
+    } else {
+      textView.becomeFirstResponder()
+    }
+  }
+
+  private func insertText(_ text: String) {
+    guard isSending == false else { return }
+    textView.insertText(text)
+  }
+
+  // MARK: - 图片
+
+  @objc private func handleAddImage() {
+    guard allowsImages, images.count < Self.maxImages, isSending == false else { return }
+    TiebaPhotoPicker.presentSingleImage { [weak self] result in
+      guard let self else { return }
+      switch result {
+      case .success(let uri):
+        guard uri.isEmpty == false, let url = URL(string: uri) else { return }
+        self.images.append(url)
+        self.reloadImageStrip()
+        self.updateState()
+      case .failure(let error):
+        let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        TiebaStatusPill.shared.show(message: message, style: .info)
+      }
+    }
+  }
+
+  private func reloadImageStrip() {
+    for subview in imageStack.arrangedSubviews {
+      imageStack.removeArrangedSubview(subview)
+      subview.removeFromSuperview()
+    }
+    for (index, url) in images.enumerated() {
+      imageStack.addArrangedSubview(makeThumbnail(url: url, index: index))
+    }
+    imageStripHeight?.constant = images.isEmpty ? 0 : 72
+  }
+
+  private func makeThumbnail(url: URL, index: Int) -> UIView {
+    let container = UIView()
+    container.translatesAutoresizingMaskIntoConstraints = false
+    let imageView = UIImageView()
+    imageView.contentMode = .scaleAspectFill
+    imageView.clipsToBounds = true
+    imageView.layer.cornerRadius = 8
+    imageView.layer.cornerCurve = .continuous
+    imageView.backgroundColor = .secondarySystemBackground
+    imageView.translatesAutoresizingMaskIntoConstraints = false
+    let side: CGFloat = 64
+    if let data = try? Data(contentsOf: url),
+       let image = UIImage(data: data)?.preparingThumbnail(of: CGSize(width: side * 3, height: side * 3)) {
+      imageView.image = image
+    }
+    let remove = UIButton(type: .system)
+    remove.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
+    remove.tintColor = .label
+    remove.backgroundColor = .systemBackground
+    remove.layer.cornerRadius = 11
+    remove.tag = index
+    remove.accessibilityLabel = "移除图片"
+    remove.addTarget(self, action: #selector(handleRemoveImage(_:)), for: .touchUpInside)
+    remove.translatesAutoresizingMaskIntoConstraints = false
+    container.addSubview(imageView)
+    container.addSubview(remove)
+    NSLayoutConstraint.activate([
+      container.widthAnchor.constraint(equalToConstant: side + 6),
+      imageView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+      imageView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+      imageView.widthAnchor.constraint(equalToConstant: side),
+      imageView.heightAnchor.constraint(equalToConstant: side),
+      remove.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+      remove.topAnchor.constraint(equalTo: container.topAnchor),
+      remove.widthAnchor.constraint(equalToConstant: 22),
+      remove.heightAnchor.constraint(equalToConstant: 22),
+    ])
+    return container
+  }
+
+  @objc private func handleRemoveImage(_ sender: UIButton) {
+    guard isSending == false, images.indices.contains(sender.tag) else { return }
+    images.remove(at: sender.tag)
+    reloadImageStrip()
+    updateState()
+  }
+
+  // MARK: - 发送
 
   @objc private func handleCancel() {
     dismiss(animated: true)
   }
 
+  /// 水印设置（设置 → 图片 → 图片水印）映射到上传参数 pic_water_type。
+  private static func watermarkType() -> String {
+    guard TiebaPreferences.bool("imageWatermarkEnabled", default: false) else { return "0" }
+    let style = TiebaPreferences.string(
+      "imageWatermark", allowed: ["none", "username", "forum_name"], default: "none")
+    switch style {
+    case "username": return "1"
+    case "forum_name": return "2"
+    default: return "0"
+    }
+  }
+
   @objc private func handleSend() {
     let text = trimmedText
-    guard text.isEmpty == false, isSending == false else { return }
+    guard text.isEmpty == false || images.isEmpty == false, isSending == false else { return }
     isSending = true
     spinner.startAnimating()
     updateState()
     TiebaSceneHaptics.fire("press")
 
-    var content = text
+    var prefix = ""
     if let subId = target.subPostId, subId.isEmpty == false,
        let name = target.replyUserName, name.isEmpty == false {
-      content = "回复 #(reply, \(target.replyUserPortrait ?? ""), \(name)) :\(text)"
+      prefix = "回复 #(reply, \(target.replyUserPortrait ?? ""), \(name)) :"
     }
     let account = TiebaSession.currentAccount()
     let nameShow = (account?.nameShow.isEmpty ?? true) ? (account?.name ?? "") : (account?.nameShow ?? "")
     let target = self.target
     let key = draftKey
+    let pending = allowsImages ? images : []
+    let watermark = Self.watermarkType()
     Task { @MainActor in
       do {
+        var tokens: [String] = []
+        for (index, url) in pending.enumerated() {
+          self.statusLabel.text = "正在上传图片 \(index + 1)/\(pending.count)…"
+          let uploaded = try await TiebaImageUploadAPI.upload(
+            fileURL: url, forumName: target.forumName, watermarkType: watermark)
+          tokens.append(uploaded.contentToken)
+        }
+        self.statusLabel.text = "正在发送…"
+        var content = prefix + text
+        if tokens.isEmpty == false {
+          content += (text.isEmpty ? "" : "\n") + tokens.joined(separator: "\n")
+        }
         let result = try await TiebaReplyAPI.addPost(
           content: content,
           forumId: target.forumId,
@@ -181,6 +388,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
         )
         Self.drafts[key] = nil
         self.textView.text = ""
+        self.images = []
         self.isSending = false
         self.spinner.stopAnimating()
         TiebaSceneHaptics.fire("action-success")
