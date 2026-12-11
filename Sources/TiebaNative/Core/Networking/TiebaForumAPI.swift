@@ -609,7 +609,8 @@ enum TiebaForumAPI {
     common.startType = 1
     common.nawsGameVer = "1038000"
     common.userAgent = "tieba/\(version)"
-    common.zID = ""
+    // fork：与 Android 一致带账号的 z_id（原实现恒为空串）。
+    common.zID = TiebaBackgroundSnapshot.shared.zid
     return common
   }
 
@@ -656,6 +657,9 @@ enum TiebaForumAPI {
     }
     let generated = "wappc_\(Int(Date().timeIntervalSince1970 * 1000))_\(String(UInt32.random(in: 0...UInt32.max), radix: 16))"
     cachedCuid = generated
+    // fork：原实现只放进内存、从不落盘 ⇒ 每次冷启动都换一个 cuid，服务端把每次启动
+    // 当成一台新设备，推荐流的设备侧历史断档（用户感知「推荐和以前完全不一样」）。
+    try? TiebaKvStore.shared.set(key: "@tiebalite:cuid", value: generated)
     return generated
   }
 

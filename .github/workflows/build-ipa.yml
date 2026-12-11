@@ -176,9 +176,17 @@ jobs:
         run: |
           # 文件名：填了 tag 就用 tag 作版本号（v2.1.1 → TiebaLite-v2.1.1.ipa），没填按 commit 命名。
           tag="${{ inputs.tag_name || github.ref_name }}"
+          # fork：没填 tag 时用 Info.plist 的 TiebaLiteModVersion 标版本号。
+          mod_version=$(/usr/libexec/PlistBuddy -c "Print :TiebaLiteModVersion" TiebaLite/Info.plist 2>/dev/null || true)
           case "$tag" in
             v*) base="TiebaLite-$tag" ;;
-            *)  base="TiebaLite-unsigned-$(echo "${GITHUB_SHA}" | cut -c1-7)" ;;
+            *)
+              if [ -n "$mod_version" ]; then
+                base="TiebaLite-mod-v${mod_version}"
+              else
+                base="TiebaLite-unsigned-$(echo "${GITHUB_SHA}" | cut -c1-7)"
+              fi
+              ;;
           esac
           echo "IPA_NAME=${base}.ipa" >> "$GITHUB_ENV"
           mkdir -p build/Payload

@@ -23,6 +23,13 @@
 import UIKit
 
 final class TiebaAboutViewController: UIViewController {
+  /// fork：版本行同时显示上游版本与 mod 版本（Info.plist 的 TiebaLiteModVersion，
+  /// CI 也用它给 IPA 命名）。
+  private static func versionLine() -> String {
+    let base = "Version \(TiebaReleaseAPI.currentVersion())"
+    let mod = (Bundle.main.object(forInfoDictionaryKey: "TiebaLiteModVersion") as? String) ?? ""
+    return mod.isEmpty ? base : "\(base) · mod v\(mod)"
+  }
   // 仓库链：本应用（纯原生）← Kotlin 版（fork）← Kotlin 原版（真正原创）
   private static let repoApp = "https://github.com/toamdou/TiebaLite-IOS"
   private static let repoKotlinFork = "https://github.com/zcc10086/TiebaLite"
@@ -168,7 +175,7 @@ final class TiebaAboutViewController: UIViewController {
             id: "hero",
             kind: .hero,
             title: "贴吧Lite",
-            subtitle: "Version \(TiebaReleaseAPI.currentVersion())",
+            subtitle: Self.versionLine(),
             textStyle: "title",
             // 随包分发的松散图（原读 expo.icon 里的源图，而 .icon 文档只被 actool 编进
             // Assets.car、源文件不进包 ⇒ 那条路径一直取不到图，hero 行是空的）。
