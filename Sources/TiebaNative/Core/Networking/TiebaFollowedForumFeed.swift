@@ -128,7 +128,13 @@ actor TiebaFollowedForumFeed {
         allowCachedSeed: false
       )
       let threads = page.threads.filter { $0.isTop == false }
-      return Array(threads.prefix(threadsPerForum))
+      // 混排多个吧：像推荐流一样在卡片上标出所在的吧（吧页数据默认不显示吧徽章）。
+      return threads.prefix(threadsPerForum).map { thread in
+        var item = thread
+        if item.forumName.isEmpty { item.forumName = name }
+        item.showForumPill = true
+        return item
+      }
     } catch {
       return []
     }
