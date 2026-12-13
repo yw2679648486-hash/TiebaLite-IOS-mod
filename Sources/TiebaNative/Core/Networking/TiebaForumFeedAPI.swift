@@ -2,6 +2,7 @@
 // 逐条构造成行字典（TiebaViewModelMapper.mapProtoThread，与信息流卡片同一契约）；
 // 关注/签到走签名 JSON 表单通道（TiebaNativeClient.postForm）。
 import Foundation
+import SwiftProtobuf
 
 /// 吧名片数据（forum 字典 → 类型化）。
 struct TiebaForumCard: Sendable {
@@ -31,6 +32,9 @@ struct TiebaForumFeedPage: Sendable {
   /// 纯强类型帖子列表（含置顶帖；广告帖已由直解剔除；零 [String: Any]）。
   var boards: [TiebaForumBoard]? = nil
   var threads: [TiebaTypedFeedItem] = []
+  var fallbackNotice: String?
+  var pendingIDs: [Int64] = []
+  var resolvedPayload: Data?
   var hasMore = false
   /// 仅 page == 1 且有 forum 时非空。
   var card: TiebaForumCard?
@@ -103,11 +107,11 @@ enum TiebaForumFeedAPI {
         isGood: isGood,
         classifyId: classifyId
       )
-      let result = try await decodePageData(data, page: page, forumName: forumName)
+      let result = try await decodePageData(data, page: page, forumName: forumName, sort: sortType)
       if !result.threads.isEmpty, TiebaPageCache.isScopeCurrent(scope) {
         TiebaPageCache.shared.storeInBackground(
           scope: scope,
-          payload: data,
+          payload: result.resolvedPayload ?? data,
           ttl: TiebaPageCacheKind.forum.freshTTL
         )
       }
@@ -131,7 +135,7 @@ enum TiebaForumFeedAPI {
   static func preview(_ name: String) async throws -> TiebaForumFeedPage {
     let data = try await fetchRawPageData(
       forumName: name, page: 1, sortType: 0, isGood: false, classifyId: nil, preview: true)
-    return try await decodePageData(data, page: 1, forumName: name)
+    return try await decodePageData(data, page: 1, forumName: name, sort: 0)
   }
 
   private static func cacheScope(
@@ -178,11 +182,11 @@ enum TiebaForumFeedAPI {
         classifyId: classifyId
       ) else { return }
       guard TiebaPageCache.isScopeCurrent(scope),
-            let refreshed = try? await decodePageData(data, page: page, forumName: forumName),
+            let refreshed = try? await decodePageData(data, page: page, forumName: forumName, sort: sortType),
             !refreshed.threads.isEmpty else { return }
       TiebaPageCache.shared.store(
         scope: scope,
-        payload: data,
+        payload: refreshed.resolvedPayload ?? data,
         ttl: TiebaPageCacheKind.forum.freshTTL
       )
       // 过期旧值已经先返回给调用方；内容确有变化才广播（消费方在同 generation 内
@@ -249,7 +253,8 @@ enum TiebaForumFeedAPI {
   private static func decodePageData(
     _ data: Data,
     page: Int,
-    forumName: String
+    forumName: String,
+    sort: Int? = nil
   ) async throws -> TiebaForumFeedPage {
     let started = DispatchTime.now().uptimeNanoseconds
     let result = try await Task.detached(priority: .userInitiated) { () throws -> TiebaForumFeedPage in
@@ -270,7 +275,75 @@ enum TiebaForumFeedAPI {
       return decoded.page
     }.value
     TiebaPageCache.debugDidDecode(kind: .forum, pageKey: forumName, started: started)
-    return result
+    // 部分吧只返回 thread_id_list。只在网络结果缺少卡片时补取，
+    // 磁盘缓存保存补全后的响应，读缓存不触发额外网络请求。
+    guard let sort, result.threads.isEmpty, !result.pendingIDs.isEmpty else { return result }
+    let ids = result.pendingIDs.filter { $0 > 0 }.prefix(30).map { String($0) }
+    guard !ids.isEmpty else { return result }
+    let fid = Int64(result.card?.forumId ?? "") ?? 0
+    let filled = try await resolveThreads(
+      original: data, name: forumName, fid: fid, ids: ids.joined(separator: ","),
+      page: page, sort: sort)
+    var resolved = try await decodePageData(filled, page: page, forumName: forumName)
+    resolved.resolvedPayload = filled
+    return resolved
+  }
+
+  // 对应 Android ThreadList.proto。响应字段 1 为帖子、2 为用户，不能用栏目接口解码。
+  private static func resolveThreads(
+    original: Data, name: String, fid: Int64, ids: String, page: Int, sort: Int
+  ) async throws -> Data {
+    let version = TiebaForumAPI.forumListClientVersion
+    let common = TiebaForumAPI.commonRequest(clientVersion: version)
+    var body = TiebaProtoWire.fieldString(1, ids)
+    body += TiebaProtoWire.fieldVarint(2, fid)
+    for field in [3, 4, 15] {
+      body += TiebaProtoWire.tag(field, wire: 0) + [0]
+    }
+    body += TiebaProtoWire.fieldVarint(5, Int64(1170))
+    body += TiebaProtoWire.fieldVarint(6, Int64(2532))
+    body += TiebaProtoWire.fieldVarint(7, Int64(2))
+    body += TiebaProtoWire.fieldMessage(8, [UInt8](try common.serializedData()))
+    if let uid = Int64(TiebaBackgroundSnapshot.shared.uid) {
+      body += TiebaProtoWire.fieldVarint(9, uid)
+    }
+    body += TiebaProtoWire.tag(12, wire: 1)
+    var scale = Double(3).bitPattern.littleEndian
+    body += withUnsafeBytes(of: &scale) { Array($0) }
+    body += TiebaProtoWire.fieldVarint(13, Int64(page))
+    body += TiebaProtoWire.fieldString(14, name)
+    body += TiebaProtoWire.tag(16, wire: 0)
+    body += TiebaProtoWire.varint(UInt64(bitPattern: Int64(sort)))
+    body += TiebaProtoWire.fieldMessage(18, TiebaProtoWire.fieldVarint(1, Int64(3)))
+    let payload = Data(TiebaProtoWire.fieldMessage(1, body))
+    let response = try await TiebaForumAPI.protoPost(
+      path: "/c/f/frs/threadlist", cmd: "301002", clientVersion: version,
+      allowRetry: false
+    ) { _ in TiebaRawProtoMessage(payload: payload) }
+
+    var reader = TiebaProtoReader(response)
+    var threads: [Tieba_ThreadInfo] = []
+    var users: [Tieba_User] = []
+    while let field = try reader.nextField() {
+      switch (field.field, field.wire) {
+      case (1, 2): try TiebaProtoChannel.throwIfError(try reader.readBytes())
+      case (2, 2):
+        var inner = TiebaProtoReader(try reader.readBytes())
+        while let part = try inner.nextField() {
+          switch (part.field, part.wire) {
+          case (1, 2): threads.append(try Tieba_ThreadInfo(serializedBytes: inner.readBytes()))
+          case (2, 2): users.append(try Tieba_User(serializedBytes: inner.readBytes()))
+          default: try inner.skip(wire: part.wire)
+          }
+        }
+      default: try reader.skip(wire: field.wire)
+      }
+    }
+    guard !threads.isEmpty else { return original }
+    var full = try Tieba_FrsPage_FrsPageResponse(serializedBytes: original)
+    full.data.threadList = threads
+    full.data.userList.append(contentsOf: users)
+    return try full.serializedData()
   }
 
   // MARK: - 关注 / 取消关注

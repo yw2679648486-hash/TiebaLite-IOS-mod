@@ -62,8 +62,6 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   var classifies: [TiebaForumClassify] = []
   var expandedIds: Set<String> = []
   var likeMirror: [String: Bool] = [:]
-  /// 吧默认排序只播种一次（进新吧会话）。
-  var didSeedSort = false
   var loadingBoards: Set<Int> = []
   var isLoading: Bool { loadingBoards.contains(currentTab) }
   var isLoadingMore = false

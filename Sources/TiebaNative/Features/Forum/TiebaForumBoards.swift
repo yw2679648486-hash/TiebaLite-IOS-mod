@@ -126,8 +126,7 @@ enum TiebaForumBoards {
       id = "name:\(title)"
     }
 
-    // tabID == 0 且不是通用板块：服务端没有给专用通道，按标题映射回标准三档语义
-    // （frs/page 请求体没有 tab_id 字段，只能靠 sortType/isGood 表达，报告已注明降级）。
+    // 普通列表使用 frs/page。保留服务端最新栏的专用通道作为空结果回退。
     if title == "热门" || (tabID == 0 && !isGeneral) {
       let endpoint = standardEndpoint(for: title, sortMenu: tab.sortMenu)
       return TiebaForumBoard(
@@ -145,7 +144,7 @@ enum TiebaForumBoards {
     return TiebaForumBoard(
       id: id,
       title: title,
-      kind: .server,
+      kind: title == "最新" ? .latest : .server,
       endpoint: .generalTab(
         tabID: tabID,
         tabType: tab.tabType,
@@ -207,11 +206,41 @@ enum TiebaForumBoardAPI {
   /// 单板块分页请求。标准档复用 `TiebaForumFeedAPI.page`（含 SWR 缓存）；
   /// 服务端板块走 generalTabList。
   static func page(
+    board: TiebaForumBoard, forumName: String, forumId: String,
+    page: Int, latestSort: Int, classify: String?
+  ) async throws -> TiebaForumFeedPage {
+    let result = try await fetchBoard(
+      board: board, forumName: forumName, forumId: forumId,
+      page: page, latestSort: latestSort, classify: classify)
+    // 只对普通首屏的成功空包切换排序，绝不向视频、精品等专题栏混入普通帖。
+    guard page == 1, result.threads.isEmpty,
+          board.kind == .hot || board.kind == .latest else { return result }
+    let isHot = board.kind == .hot
+    var alternate = try await TiebaForumFeedAPI.page(
+      forumName: forumName, page: 1, sortType: isHot ? latestSort : -1,
+      isGood: false, classifyId: nil, reuseFresh: true)
+    guard !alternate.threads.isEmpty else { return result }
+    alternate.fallbackNotice = isHot ? "热门暂不可用，显示最新帖子" : "最新暂不可用，显示默认帖子"
+    // 后续页不能混用两个接口的页码。
+    alternate.hasMore = false
+    return alternate
+  }
+
+  private static func fetchBoard(
     board: TiebaForumBoard,
     forumName: String,
     forumId: String,
-    page: Int
+    page: Int,
+    latestSort: Int,
+    classify: String?
   ) async throws -> TiebaForumFeedPage {
+    if board.kind == .latest {
+      let result = try await TiebaForumFeedAPI.page(
+        forumName: forumName, page: page, sortType: latestSort, isGood: false,
+        classifyId: nil, allowCachedSeed: page != 1)
+      if !result.threads.isEmpty { return result }
+      if case .frsPage = board.endpoint { return result }
+    }
     switch board.endpoint {
     case .frsPage(let sortType, let isGood):
       return try await TiebaForumFeedAPI.page(
@@ -219,7 +248,7 @@ enum TiebaForumBoardAPI {
         page: page,
         sortType: Int(sortType),
         isGood: isGood,
-        classifyId: nil,
+        classifyId: isGood ? classify : nil,
         allowCachedSeed: page != 1
       )
     case .generalTab(let tabID, let tabType, let isGeneralTab, let tabName, let sortType):

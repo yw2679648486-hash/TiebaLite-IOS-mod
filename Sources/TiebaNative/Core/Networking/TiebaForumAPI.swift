@@ -782,6 +782,7 @@ extension TiebaForumAPI {
 
     var feedPage = TiebaForumFeedPage()
     feedPage.threads = threads
+    if threads.isEmpty { feedPage.pendingIDs = payload.threadIDList }
     feedPage.hasMore = hasMore
     feedPage.card = card
     feedPage.classifies = classifies

@@ -180,11 +180,7 @@ extension TiebaForumViewController {
 
   func applyInsets() {
     guard pagingBuilt else { return }
-    // 吧页通栏：pagingView 四边贴 view，安全区靠 mainTableView.contentInset 让出；
-    // 吸顶栏用 pinSectionHeaderVerticalOffset 钉在安全区下沿（玻璃导航栏之下）。
-    let top = max(0, view.safeAreaInsets.top)
-    pagingView.mainTableView.contentInset.top = top
-    pagingView.pinSectionHeaderVerticalOffset = Int(top.rounded())
+    // 安全区由分页器的顶部约束负责。JXPagingView 会在滚动过程中重置主表 inset。
     for board in boardLists.values {
       board.content.contentInsetTop = 0
       board.content.contentInsetBottom = view.safeAreaInsets.bottom + 20

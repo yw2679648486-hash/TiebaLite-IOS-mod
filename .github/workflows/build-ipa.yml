@@ -123,7 +123,13 @@ jobs:
 
       - name: Build (bazel, ad-hoc signed device IPA)
         run: |
-          brew install bazelisk
+          # Avoid compiling Go and Bazelisk from source on Intel runners.
+          mkdir -p "$RUNNER_TEMP/ios-tools"
+          tool="$RUNNER_TEMP/ios-tools/bazel"
+          curl -fsSL --retry 3 -o "$tool" https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-darwin-amd64
+          echo "27d346ae674aed387a9b6b8f3b6ebd2aca43af9cf0f751b9544def0c95aeda67  $tool" | shasum -a 256 -c -
+          chmod +x "$tool"
+          export PATH="$RUNNER_TEMP/ios-tools:$PATH"
           bazel --version
           # ── 占位描述文件（原先的 Tools/make-unsigned-profile.sh，2026-10-07 内联到这里）──
           # rules_apple 对设备构建强制要求每个 bundle 都有 provisioning_profile 工件

@@ -70,6 +70,7 @@ extension TiebaForumViewController {
       // 避免 JXPagingView 首次 reloadData 先建 0 号板块、再切默认板块发两次请求。
       self.currentTab = self.defaultBoardIndex()
       self.boardsBar.setSelected(self.currentTab, animated: false)
+      self.sortType = TiebaPreferenceSnapshot.string("defaultSortType") == "1" ? 1 : 0
       let tab = self.currentTab
       // 安装分页器时可能同步回调 listDidAppear。
       self.loadingBoards.insert(tab)
@@ -115,7 +116,7 @@ extension TiebaForumViewController {
     NSLayoutConstraint.activate([
       pagingView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       pagingView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      pagingView.topAnchor.constraint(equalTo: view.topAnchor),
+      pagingView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
       pagingView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
     pagingView.mainTableView.backgroundColor = TiebaListAppearance.pageBackground

@@ -10,6 +10,9 @@ extension TiebaForumViewController {
   /// 服务端板块用 endpoint 自带的 sortType（通用 tab 的排序来自 navTabInfo/sortMenu）。
   func semantics(_ tab: Int) -> (sort: Int, isGood: Bool, timeType: String) {
     guard boards.indices.contains(tab) else { return (-1, false, "last") }
+    if boards[tab].kind == .latest {
+      return (sortType, false, sortType == 1 ? "create" : "last")
+    }
     switch boards[tab].endpoint {
     case .frsPage(let sort, let isGood):
       let timeType = boards[tab].kind == .hot ? "last" : (sortType == 1 ? "create" : "last")
@@ -79,7 +82,7 @@ extension TiebaForumViewController {
           board: self.boards[tab],
           forumName: self.forumName,
           forumId: self.card?.forumId ?? self.routeForumId,
-          page: page
+          page: page, latestSort: semantics.sort, classify: classify
         )
         guard seq == self.loadSeq else { return }
         self.apply(result, tab: tab, page: page, timeType: semantics.timeType)
@@ -97,6 +100,9 @@ extension TiebaForumViewController {
 
   func apply(_ result: TiebaForumFeedPage, tab: Int, page: Int, timeType: String) {
     rowInputsVersion += 1
+    if let notice = result.fallbackNotice {
+      TiebaStatusPill.shared.show(message: notice, style: .info)
+    }
     if let card = result.card {
       self.card = card
       if !card.tbs.isEmpty { TiebaBackgroundSnapshot.shared.tbs = card.tbs }
@@ -114,17 +120,11 @@ extension TiebaForumViewController {
     // 用户主动刷新（下拉/FAB）成功才有触觉；首次载入/切 tab 静默（原 refreshTab 同）。
     if page == 1, isUserRefresh { TiebaSceneHaptics.fire("toggle") }
     recordVisitIfNeeded()
-    // 首屏载入时播种吧默认排序（preferences.defaultSortType，只影响最新 tab）
-    if !didSeedSort {
-      didSeedSort = true
-      if TiebaPreferenceSnapshot.string("defaultSortType") == "1" {
-        sortType = 1
-      }
-    }
     updateHeader()
     refreshMoreMenu()
     if makeTypedInputs().isEmpty {
-      setBoardStatus(tab, "暂无可显示的帖子，点击刷新")
+      let reason = buckets[tab].isEmpty ? "未获取到帖子，点击重试" : "本页帖子均已被屏蔽，点击刷新"
+      setBoardStatus(tab, reason)
       publish(fresh: page == 1)
       // 分页就绪后空态不再全屏盖住吧头/吸顶栏（板块可继续切）。
       if !pagingBuilt { showState(.empty) }
@@ -167,7 +167,7 @@ extension TiebaForumViewController {
           board: self.boards[tab],
           forumName: self.forumName,
           forumId: self.card?.forumId ?? self.routeForumId,
-          page: next
+          page: next, latestSort: pageSemantics.sort, classify: self.classifyId
         )
         guard tab == self.currentTab, seq == self.loadSeq else { return }
         self.apply(result, tab: tab, page: next, timeType: pageSemantics.timeType)
