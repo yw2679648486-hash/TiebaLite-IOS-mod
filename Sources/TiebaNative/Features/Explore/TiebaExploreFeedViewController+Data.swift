@@ -33,7 +33,9 @@ extension TiebaExploreFeedViewController {
         if segment == .followedForums {
           // 「关注吧」刷新只返回新帖/有新回复的帖（同 Android）：新的顶到最前，
           // 旧的留在下面；没有新内容就保持原列表并提示。
-          let kept = items.filter { result.forums.contains($0.forumName) }
+          let kept = TiebaFeedFilter.visible(
+            items.filter { result.forums.contains($0.forumName) },
+            filterAds: TiebaPreferenceSnapshot.bool("filterAdThreads", default: true))
           items = (result.items + kept).uniqueThreads()
           if result.failures > 0 {
             TiebaStatusPill.shared.show(message: "部分吧加载失败，下拉重试", style: .info)
@@ -163,8 +165,15 @@ extension TiebaExploreFeedViewController {
   }
 
   func republishIfPreferencesChanged() {
-    guard !items.isEmpty, rowSignature() != lastRowSignature else { return }
+    guard !items.isEmpty else { return }
+    let oldCount = items.count
+    let filter = TiebaPostBlockFilter.load()
+    if !filter.users.isEmpty {
+      items.removeAll { filter.isUserBlocked(uid: $0.authorId, name: $0.authorName) }
+    }
+    guard items.count != oldCount || rowSignature() != lastRowSignature else { return }
     publishFresh()
+    if items.isEmpty { showState(emptyState) }
   }
 
   func contentSizeDidChange() {

@@ -65,6 +65,8 @@ final class TiebaUserCardViewController: UIViewController, TiebaNativeScreen {
   )
 
   private let primaryButton = UIButton(type: .system)
+  private let muteButton = UIButton(type: .system)
+  private var blockRevision = 0
   private let blockButton = UIButton(type: .system)
   private let copyButton = UIButton(type: .system)
 
@@ -109,7 +111,6 @@ final class TiebaUserCardViewController: UIViewController, TiebaNativeScreen {
       action: #selector(closeTapped)
     )
     buildStaticLayout()
-    blocked = TiebaBlockStore.users().contains { $0.uid == userUid }
     updateBlockButton()
     applyTheme()
     load()
@@ -250,7 +251,9 @@ final class TiebaUserCardViewController: UIViewController, TiebaNativeScreen {
     )
     copyButton.addAction(
       UIAction { [weak self] _ in self?.copyUid() }, for: .touchUpInside)
-    let actions = UIStackView(arrangedSubviews: [primaryButton, blockButton, copyButton])
+    blockButton.addAction(UIAction { [weak self] _ in self?.toggleBlock() }, for: .touchUpInside)
+    muteButton.addAction(UIAction { [weak self] _ in self?.toggleMute() }, for: .touchUpInside)
+    let actions = UIStackView(arrangedSubviews: [primaryButton, muteButton, blockButton, copyButton])
     actions.axis = .vertical
     actions.spacing = TiebaDesignSystem.Space.s
     contentStack.addArrangedSubview(actions)
@@ -334,6 +337,21 @@ final class TiebaUserCardViewController: UIViewController, TiebaNativeScreen {
         )
         self.card = card
         render(card)
+        let uid = effectiveUid
+        let account = TiebaBackgroundSnapshot.shared.uid
+        muteButton.isHidden = uid.isEmpty || uid == account
+        blockButton.isHidden = muteButton.isHidden
+        updateMuteButton()
+        if TiebaUserAPI.isLoggedIn, !blockButton.isHidden {
+          let revision = blockRevision
+          Task { @MainActor [weak self] in
+            guard let state = try? await TiebaProfileAPI.blacklistState(uid: uid),
+                  let self, self.blockRevision == revision, self.effectiveUid == uid,
+                  account == TiebaBackgroundSnapshot.shared.uid else { return }
+            self.blocked = state
+            self.updateBlockButton()
+          }
+        }
         stateView.isHidden = true
         contentStack.isHidden = false
       } catch {
@@ -471,8 +489,25 @@ final class TiebaUserCardViewController: UIViewController, TiebaNativeScreen {
     showStatus("已复制贴吧号 \(uid)")
   }
 
+  private func updateMuteButton() {
+    let muted = TiebaBlockStore.muted(effectiveUid)
+    configureActionButton(muteButton, title: muted ? "取消屏蔽" : "屏蔽",
+                          icon: muted ? "eye" : "eye.slash", prominent: false)
+  }
+
+  private func toggleMute() {
+    do {
+      let muted = try TiebaBlockStore.toggleLocalMute(uid: effectiveUid, name: displayName)
+      updateMuteButton()
+      showStatus(muted ? "已在本机屏蔽" : "已取消屏蔽")
+    } catch {
+      showStatus(error.localizedDescription)
+    }
+  }
+
   private func toggleBlock() {
-    guard !userUid.isEmpty, !effectiveUid.isEmpty else { return }
+    guard !effectiveUid.isEmpty, blockButton.isEnabled else { return }
+    blockRevision += 1
     guard TiebaUserAPI.isLoggedIn else {
       showStatus("请先登录后再拉黑")
       return
@@ -484,16 +519,6 @@ final class TiebaUserCardViewController: UIViewController, TiebaNativeScreen {
       defer { blockButton.isEnabled = true }
       do {
         try await TiebaProfileAPI.setBlack(uid: uid, black: target)
-        if target {
-          let record = TiebaBlockedUser(
-            id: "\(Int(Date().timeIntervalSince1970 * 1000))",
-            uid: uid,
-            username: displayName
-          )
-          try TiebaBlockStore.add(user: record)
-        } else {
-          try TiebaBlockStore.removeUser(uid: uid)
-        }
         blocked = target
         updateBlockButton()
         TiebaSceneHaptics.fire(target ? "toggle" : "press")

@@ -360,14 +360,45 @@ enum TiebaProfileAPI {
     )
   }
 
+  static func blacklistState(uid: String) async throws -> Bool {
+    guard let id = Int64(uid), id > 0, !TiebaBackgroundSnapshot.shared.bduss.isEmpty else {
+      throw TiebaProfileError.message("请先登录并确认用户 ID")
+    }
+    let body = try await TiebaSocialAPI.signedPost(
+      path: "/c/u/user/getUserBlackInfo", fields: ["black_uid": uid])
+    let data = body["data"] as? [String: Any] ?? body
+    guard let perm = data["perm_list"] as? [String: Any],
+          let follow = TiebaJSON.int(perm, "follow"),
+          let interact = TiebaJSON.int(perm, "interact"),
+          let chat = TiebaJSON.int(perm, "chat") else {
+      throw TiebaForumAPIError.invalidResponse
+    }
+    return follow == 1 || interact == 1 || chat == 1
+  }
+
   static func setBlack(uid: String, black: Bool) async throws {
-    guard !uid.isEmpty else { throw TiebaForumAPIError.invalidURL }
-    let tbs = TiebaBackgroundSnapshot.shared.tbs
-    guard !tbs.isEmpty else { throw TiebaProfileError.missingTbs }
-    _ = try await TiebaSocialAPI.signedPost(
+    let account = TiebaBackgroundSnapshot.shared.uid
+    guard let id = Int64(uid), id > 0, uid != account else {
+      throw TiebaProfileError.message("无法对该用户执行此操作")
+    }
+    let value = black ? 1 : 0
+    guard let permissions = TiebaJSON.stringify(["follow": value, "interact": value, "chat": value]) else {
+      throw TiebaProfileError.message("无法生成拉黑权限")
+    }
+    let tbs = try await TiebaSession.requireTbs()
+    guard account == TiebaBackgroundSnapshot.shared.uid, !TiebaBackgroundSnapshot.shared.bduss.isEmpty else {
+      throw TiebaProfileError.message("登录状态已变化，请重新打开主页")
+    }
+    let body = try await TiebaSocialAPI.signedPost(
       path: "/c/c/user/setUserBlack",
-      fields: ["black_uid": uid, "tbs": tbs, "perm_list": black ? "1,2,3" : ""]
+      fields: ["black_uid": uid, "tbs": tbs, "perm_list": permissions]
     )
+    // 登录失效等响应有时不含业务状态，不能直接当作成功。
+    if TiebaJSON.int(body, "error_code", "errno", "err_code") != 0 {
+      guard try await blacklistState(uid: uid) == black else {
+        throw TiebaProfileError.message("未确认拉黑状态，请刷新后查看")
+      }
+    }
   }
 
   // MARK: 辅助

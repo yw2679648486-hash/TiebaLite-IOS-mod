@@ -15,6 +15,7 @@ public enum TiebaUserProfileHeaderAction {
   case avatar
   case follow
   case block
+  case mute
   case copyUid
   case social(mode: String)
   case tab(value: String)
@@ -85,6 +86,8 @@ public final class TiebaUserProfileHeaderView: UIView, TiebaKindListHeaderView {
   private let handleLabel = UILabel()
   private let badgeRow = UIStackView()
   private let followButton = TiebaProfileActionButton()
+  private let actionRow = UIStackView()
+  private let muteButton = TiebaProfileActionButton()
   private let blockButton = TiebaProfileActionButton()
   private let introLabel = UILabel()
   private let metaRow = UIStackView()
@@ -110,9 +113,11 @@ public final class TiebaUserProfileHeaderView: UIView, TiebaKindListHeaderView {
   private var segmentTitles: [String] = []
 
   private func buildSubviews() {
-    let titleRow = headerRow
+    headerRow.actionRow.isHidden = true
+    let titleRow = UIStackView(arrangedSubviews: [headerRow, actionRow])
+    titleRow.axis = .vertical
+    titleRow.spacing = 12
     let titleColumn = headerRow.titleColumn
-    let actionRow = headerRow.actionRow
 
     let nameLine = UIView()
     nameLabel.numberOfLines = 1
@@ -131,12 +136,14 @@ public final class TiebaUserProfileHeaderView: UIView, TiebaKindListHeaderView {
 
     actionRow.axis = .horizontal
     actionRow.spacing = 6
-    actionRow.alignment = .center
+    actionRow.alignment = .fill
+    actionRow.distribution = .fillEqually
     followButton.addTarget(self, action: #selector(handleFollow), for: .touchUpInside)
     blockButton.addTarget(self, action: #selector(handleBlock), for: .touchUpInside)
     actionRow.addArrangedSubview(followButton)
+    muteButton.addTarget(self, action: #selector(handleMute), for: .touchUpInside)
+    actionRow.addArrangedSubview(muteButton)
     actionRow.addArrangedSubview(blockButton)
-    actionRow.setContentHuggingPriority(.required, for: .horizontal)
 
     introLabel.numberOfLines = 3
     introLabel.lineBreakMode = .byTruncatingTail
@@ -287,7 +294,16 @@ public final class TiebaUserProfileHeaderView: UIView, TiebaKindListHeaderView {
     introLabel.textColor = secondary
 
     let showActions = isLoggedIn && !isOwn
-    headerRow.actionRow.isHidden = !showActions
+    actionRow.isHidden = isOwn
+    followButton.isHidden = !showActions
+    blockButton.isHidden = !showActions
+    blockButton.isEnabled = !(spec["changingBlock"] as? Bool ?? false)
+    let muted = spec["muted"] as? Bool ?? false
+    muteButton.configure(
+      title: muted ? "已屏蔽" : "屏蔽", systemImage: muted ? "eye" : "eye.slash",
+      prominent: false, tint: tint)
+    muteButton.accessibilityHint = muted ? "取消本机屏蔽" : "仅在本机隐藏该用户的帖子和回复"
+    blockButton.accessibilityHint = isBlocked ? "解除账号拉黑" : "禁止对方关注、互动和私信"
     if showActions {
       followButton.configure(
         title: isFollowing ? "已关注" : "关注",
@@ -410,6 +426,10 @@ public final class TiebaUserProfileHeaderView: UIView, TiebaKindListHeaderView {
   @objc private func handleFollow() {
     TiebaSceneHaptics.fire("press")
     onAction?(.userProfile(.follow), [:])
+  }
+  @objc private func handleMute() {
+    TiebaSceneHaptics.fire("toggle")
+    onAction?(.userProfile(.mute), [:])
   }
   @objc private func handleBlock() {
     TiebaSceneHaptics.fire("destructive")
@@ -639,10 +659,15 @@ private final class TiebaProfileActionButton: UIButton {
       withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
     )
     config.imagePadding = 4
+    config.titleLineBreakMode = .byTruncatingTail
+    config.contentInsets = NSDirectionalEdgeInsets(top: 11, leading: 4, bottom: 11, trailing: 4)
     config.buttonSize = .small
     config.cornerStyle = .capsule
     if prominent { config.baseBackgroundColor = tint }
     configuration = config
+    titleLabel?.numberOfLines = 1
+    titleLabel?.adjustsFontSizeToFitWidth = true
+    titleLabel?.minimumScaleFactor = 0.75
     accessibilityLabel = title
   }
 }

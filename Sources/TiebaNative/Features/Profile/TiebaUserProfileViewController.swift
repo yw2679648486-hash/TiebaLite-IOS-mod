@@ -19,6 +19,8 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
   var detail: TiebaProfileDetail?
   var isFollowing = false
   var isBlocked = false
+  var changingBlock = false
+  var blockRevision = 0
   var isOwn = false
   var activeTab: String
   enum ProfileRowItem {
@@ -77,7 +79,6 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
     list.isHidden = true
     stateView.isHidden = true
     skeletonView.isHidden = true
-    registerBlockedState()
     for subview in [list, stateView, skeletonView] as [UIView] {
       subview.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(subview)
@@ -132,9 +133,18 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
     list.isHidden = true
   }
 
-  /// 拉黑本页用户后网络层会把作者内容过滤掉：本地屏蔽表里有它即提示（不猜服务端）。
-  func registerBlockedState() {
-    isBlocked = TiebaBlockStore.users().contains { $0.uid == uid }
+  func refreshBlacklistState() {
+    guard let detail, !isOwn, !changingBlock, !TiebaBackgroundSnapshot.shared.bduss.isEmpty else { return }
+    blockRevision += 1
+    let revision = blockRevision
+    let account = TiebaBackgroundSnapshot.shared.uid
+    Task { @MainActor [weak self] in
+      guard let state = try? await TiebaProfileAPI.blacklistState(uid: detail.uid),
+            let self, self.blockRevision == revision, self.detail?.uid == detail.uid,
+            account == TiebaBackgroundSnapshot.shared.uid else { return }
+      self.isBlocked = state
+      self.syncHeader()
+    }
   }
 
 }

@@ -19,6 +19,7 @@ struct TiebaBlockedUser: Codable, Equatable {
   var id: String
   var uid: String
   var username: String?
+  var localOnly: Bool? = nil
 }
 
 enum TiebaBlockStore {
@@ -68,6 +69,23 @@ enum TiebaBlockStore {
   static func removeWord(id: String) throws {
     try TiebaKvStore.shared.remove(key: wordPrefix + id)
     invalidateWords()
+  }
+
+  static func muted(_ uid: String) -> Bool {
+    users().contains { $0.uid == uid }
+  }
+
+  @discardableResult
+  static func toggleLocalMute(uid: String, name: String) throws -> Bool {
+    guard let id = Int64(uid), id > 0, uid != TiebaBackgroundSnapshot.shared.uid else {
+      throw TiebaProfileError.message("无效的用户 ID")
+    }
+    if muted(uid) {
+      try removeUser(uid: uid)
+      return false
+    }
+    try add(user: TiebaBlockedUser(id: uid, uid: uid, username: name, localOnly: true))
+    return true
   }
 
   static func add(user: TiebaBlockedUser) throws {

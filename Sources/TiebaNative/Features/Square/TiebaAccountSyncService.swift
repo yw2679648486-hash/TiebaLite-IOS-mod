@@ -61,7 +61,7 @@ enum TiebaAccountSyncService {
   static var isLoggedIn: Bool { !TiebaBackgroundSnapshot.shared.bduss.isEmpty }
 
   static func localBlacklistCount() -> Int {
-    min(TiebaBlockStore.users().count, maxItems)
+    min(TiebaBlockStore.users().filter { $0.localOnly != true }.count, maxItems)
   }
 
   static func localDislikeForums() -> [TiebaLocalDislikeForum] {
@@ -111,7 +111,7 @@ enum TiebaAccountSyncService {
 
   /// 黑名单：本地 → 云端（只新增）。云端多出来的条目**不**落本地（以本地为准）。
   static func syncBlacklist() async throws -> Summary {
-    let localUsers = TiebaBlockStore.users().prefix(maxItems)
+    let localUsers = TiebaBlockStore.users().filter { $0.localOnly != true }.prefix(maxItems)
     let remote = try await TiebaAccountSyncAPI.blacklist()
     var remoteUids = Set(remote.map(\.uid))
     var pushed = 0

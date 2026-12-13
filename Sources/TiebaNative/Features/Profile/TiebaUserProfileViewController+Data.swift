@@ -44,6 +44,7 @@ extension TiebaUserProfileViewController {
           self?.list.isHidden = false
         }
         syncHeader()
+        refreshBlacklistState()
         loadForumCardIfNeeded()
         // 标题来自资料卡（路由表标题为空），到数据后让壳重刷一次。
         (parent as? TiebaRouteHostViewController)?.syncNativeScreenChrome()

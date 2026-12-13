@@ -59,6 +59,9 @@ struct TiebaPostBlockFilter: Sendable {
   }
 
   func isUserBlocked(uid: String, name: String) -> Bool {
-    users.contains { $0.uid == uid || (!name.isEmpty && $0.name == name) }
+    users.contains { rule in
+      if !uid.isEmpty, uid != "0", !rule.uid.isEmpty, rule.uid != "0" { return rule.uid == uid }
+      return !name.isEmpty && rule.name == name
+    }
   }
 }

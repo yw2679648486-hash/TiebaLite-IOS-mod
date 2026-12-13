@@ -41,6 +41,8 @@ extension TiebaUserProfileViewController {
       "agreeNum": detail.totalAgreeNum,
       "following": isFollowing,
       "blocked": isBlocked,
+      "changingBlock": changingBlock,
+      "muted": TiebaBlockStore.muted(detail.uid),
       "own": isOwn,
       "loggedIn": !TiebaBackgroundSnapshot.shared.bduss.isEmpty,
       "tabs": visibleTabs.map(\.label),

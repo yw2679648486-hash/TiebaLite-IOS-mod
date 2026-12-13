@@ -84,6 +84,8 @@ extension TiebaUserProfileViewController {
       toggleFollow()
     case .block:
       toggleBlock()
+    case .mute:
+      toggleLocalMute()
     case .copyUid:
       copyUid()
     case .social(let mode):
@@ -290,32 +292,40 @@ extension TiebaUserProfileViewController {
     }
   }
 
+  func toggleLocalMute() {
+    guard let detail, !isOwn else { return }
+    do {
+      let muted = try TiebaBlockStore.toggleLocalMute(uid: detail.uid, name: detail.displayName)
+      syncHeader()
+      TiebaStatusPill.shared.show(message: muted ? "已在本机屏蔽" : "已取消屏蔽", style: .success)
+    } catch {
+      TiebaStatusPill.shared.show(message: error.localizedDescription, style: .error)
+    }
+  }
+
   func toggleBlock() {
-    guard let detail else { return }
+    guard let detail, !isOwn, !changingBlock else { return }
     guard !TiebaBackgroundSnapshot.shared.bduss.isEmpty else {
       TiebaNavigator.shared.navigate(.login)
       return
     }
+    blockRevision += 1
+    changingBlock = true
     let next = !isBlocked
+    syncHeader()
     Task { @MainActor in
-      do {
-        try await TiebaProfileAPI.setBlack(uid: uid, black: next)
-        if next {
-          try? TiebaBlockStore.add(user: TiebaBlockedUser(
-            id: String(Int(Date().timeIntervalSince1970 * 1000)),
-            uid: uid,
-            username: detail.displayName
-          ))
-        } else {
-          try? TiebaBlockStore.removeUser(uid: uid)
-        }
-        isBlocked = next
+      defer {
+        changingBlock = false
         syncHeader()
+      }
+      do {
+        try await TiebaProfileAPI.setBlack(uid: detail.uid, black: next)
+        isBlocked = next
         TiebaSceneHaptics.fire(next ? "action-success" : "toggle")
         TiebaStatusPill.shared.show(message: next ? "已拉黑该用户" : "已取消拉黑", style: .success)
       } catch {
         TiebaSceneHaptics.fire("action-fail")
-        TiebaStatusPill.shared.show(message: next ? "拉黑失败" : "取消拉黑失败", style: .error)
+        TiebaStatusPill.shared.show(message: error.localizedDescription, style: .error)
       }
     }
   }
