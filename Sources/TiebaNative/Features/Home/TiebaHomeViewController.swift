@@ -4,10 +4,6 @@
 // 2026-10-05（报告 32 §1.1）：状态不再用「藏列表 + 显示 stateView」两套视图轮流占位，
 //   改成列表里的一个 item（TiebaHomeStateCell 承载），列表始终可见 ⇒ 空/错态下也能下拉刷新。
 //
-// 「关注」tab 根屏（旧实现）：C3 恢复**系统原生可见导航栏**，
-// 顶栏 = 左头像（bar item 的 customView）+ 居中标题「关注」+ 右侧「一键签到 / 排序」
-// 两个系统 item + 原生 UISearchController（搜索框随滚动收起）；关注吧列表全屏穿透，
-// 内容从栏下滚过，顶部让位只由安全区一个口径决定。
 // 数据：TiebaFollowedForums（forumGuide）+ 统一 SQLite 的 visit_history；
 // 签到走 TiebaSignService（原生批量 msign）。
 import SQLite3
@@ -25,11 +21,6 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable, Tie
 
   // MARK: - 原生导航栏（C3）
 
-  /// 根屏恢复系统可见导航栏后，标题 / 左头像 / 右「一键签到 · 排序」/ 搜索全部
-  /// 交给宿主 navigationItem（子 VC 的 navigationItem 会被导航控制器忽略，必须由
-  /// 宿主落地，见 TiebaRouteHostViewController.syncNativeScreenChrome）：
-  /// 左头像复用 avatarControl 作 customView，右两项是系统 UIBarButtonItem（模板图），
-  /// 搜索是原生 UISearchController。自绘浮动玻璃行不再安装（见 buildTopBar 注释）。
   lazy var avatarBarItem: UIBarButtonItem = {
     configureAvatarControl()
     return UIBarButtonItem(customView: avatarControl)
@@ -47,29 +38,13 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable, Tie
     action: #selector(handleSortTap)
   )
   // 关注页只作为搜索入口，输入、联想与结果由独立搜索页统一处理。
-  var pendingSearchKeyword: String?
-  var openingSearch = false
-  lazy var searchController: UISearchController = {
-    let controller = UISearchController(searchResultsController: nil)
-    controller.searchBar.placeholder = "搜吧、搜贴、搜人"
-    controller.searchBar.delegate = self
-    controller.delegate = self
-    controller.hidesNavigationBarDuringPresentation = false
-    controller.obscuresBackgroundDuringPresentation = false
-    return controller
-  }()
+  let searchEntry = UIButton(type: .system)
   var didConfigureAvatarControl = false
 
-  // TiebaNativeScreen：标题 / 左头像 / 右签到·排序 / 原生搜索。
+  // TiebaNativeScreen：标题 / 左头像 / 右签到·排序。
   var screenTitle: String? { "关注" }
   var screenLeftBarItems: [UIBarButtonItem]? { [avatarBarItem] }
   var screenRightBarItems: [UIBarButtonItem]? { [signBarItem, sortBarItem] }
-  var screenSearchController: UISearchController? { searchController }
-  // 用户反馈「关注页顶栏搜索栏不见了」：搜索栏是本页的主入口，不随滚动收起
-  //（大标题可以收，但 searchBar 常驻，否则上滑一次就再也找不到）。
-  var screenHidesSearchBarWhenScrolling: Bool { false }
-  // iOS 27 大标题：首页是 tab 根屏，进屏展开「关注」大标题、上滑收成小标题；
-  // 头像/签到/排序/搜索仍是系统栏件，列表首行让位仍由系统安全区统一负责（见 +Layout）。
   var screenPrefersLargeTitle: Bool { true }
 
   // 顶栏
@@ -256,7 +231,6 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable, Tie
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
-    openingSearch = false
     guard pendingAppearanceRefresh else { return }
     pendingAppearanceRefresh = false
     applyAppearanceRefresh()

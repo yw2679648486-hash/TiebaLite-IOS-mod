@@ -185,49 +185,8 @@ extension TiebaHomeViewController {
 
 // MARK: - 全局搜索入口
 
-extension TiebaHomeViewController: UISearchBarDelegate, UISearchControllerDelegate {
-  func searchBarShouldBeginEditing(_ searchBar: UISearchBar) -> Bool {
-    openGlobalSearch(searchBar.text ?? "")
-    return false
-  }
-
-  func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
-    openGlobalSearch(searchBar.text ?? "")
-  }
-
-  private func openGlobalSearch(_ text: String) {
-    guard !openingSearch, pendingSearchKeyword == nil else { return }
-    pendingSearchKeyword = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    // 等 UIKit 结束当前的焦点回调。若已经激活，等实际 dismiss 后再跳转。
-    DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      if self.searchController.isActive {
-        self.searchController.isActive = false
-      } else {
-        self.presentPendingSearch()
-      }
-    }
-  }
-
-  // 系统搜索按钮或辅助功能也可能直接激活控制器，走同一个入口。
-  func didPresentSearchController(_ searchController: UISearchController) {
-    if pendingSearchKeyword == nil {
-      openGlobalSearch(searchController.searchBar.text ?? "")
-    } else {
-      searchController.isActive = false
-    }
-  }
-
-  func didDismissSearchController(_ searchController: UISearchController) {
-    presentPendingSearch()
-  }
-
-  private func presentPendingSearch() {
-    guard let keyword = pendingSearchKeyword else { return }
-    pendingSearchKeyword = nil
-    guard !openingSearch, viewIfLoaded?.window != nil else { return }
-    openingSearch = true
-    searchController.searchBar.text = ""
-    TiebaNavigator.shared.navigate(.search(keyword: keyword))
+extension TiebaHomeViewController {
+  @objc func openFollowingSearch() {
+    TiebaNavigator.shared.navigate(.search(keyword: ""))
   }
 }

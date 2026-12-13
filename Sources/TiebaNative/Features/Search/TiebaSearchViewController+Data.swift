@@ -16,7 +16,7 @@ extension TiebaSearchViewController {
 
   /// 建议区 = 服务端联想词在前，本地历史前缀匹配补位（去重，最多 8 条）。
   private func currentSuggestions() -> [String] {
-    let text = (searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let text = (queryField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return [] }
     // 服务端联想词直接采信（它们就是为这个词生成的，未必前缀命中）；历史只补前缀命中。
     // 前缀比对除了原样，再比一遍**折叠形**（小写 + 去重音 + 西里尔/希腊/汉字转拉丁）：
@@ -60,7 +60,7 @@ extension TiebaSearchViewController {
       guard !Task.isCancelled else { return }
       let list = (try? await TiebaSearchAPI.suggest(word: trimmed)) ?? []
       guard let self, !Task.isCancelled else { return }
-      let current = (self.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let current = (self.queryField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
       guard current == trimmed else { return }
       self.remoteSuggestions = list
       self.refreshSuggestionDisplay()
@@ -86,14 +86,14 @@ extension TiebaSearchViewController {
     guard let next = Tab(rawValue: index), next != activeTab else { return }
     TiebaSceneHaptics.fire("segment")
     activeTab = next
-    let input = (searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    if searchBar.searchTextField.isFirstResponder {
-      guard searchBar.searchTextField.markedTextRange == nil, !input.isEmpty else { return }
+    let input = (queryField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    if queryField.isFirstResponder {
+      guard queryField.markedTextRange == nil, !input.isEmpty else { return }
       if input != keyword {
         commit(input)
         return
       }
-      searchBar.searchTextField.resignFirstResponder()
+      queryField.resignFirstResponder()
     }
     updateChrome()
     guard hasSearched, !keyword.isEmpty else { return }
@@ -119,9 +119,8 @@ extension TiebaSearchViewController {
   func commit(_ text: String) {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
-    focusOnPresentation = false
-    searchBar.text = trimmed
-    searchBar.searchTextField.resignFirstResponder()
+    queryField.text = trimmed
+    queryField.resignFirstResponder()
     suggestTask?.cancel()
     remoteSuggestions = []
     suggestions = []
@@ -184,7 +183,7 @@ extension TiebaSearchViewController {
     uidMatchKeyword = keyword
     if activeTab != .user {
       activeTab = .user
-      searchBar.selectedScopeButtonIndex = Tab.user.rawValue
+      scopeControl.selectedSegmentIndex = Tab.user.rawValue
     }
     updateChrome()
     if searchedTabs.contains(.user) {

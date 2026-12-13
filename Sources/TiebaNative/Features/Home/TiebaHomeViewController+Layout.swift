@@ -6,13 +6,26 @@ extension TiebaHomeViewController {
 
   // MARK: - 顶栏
 
-  /// 顶栏装配（C3）：根屏恢复系统原生可见导航栏后，顶栏全部由宿主 `navigationItem`
-  /// 承载 —— 左头像（bar item customView 复用 avatarControl）、右「一键签到 / 排序」
-  /// 两个系统 item、搜索走原生 UISearchController（见上方「原生导航栏」段）。
-  /// 自绘浮动玻璃行（搜索胶囊 + 两颗圆钮 + UIStackView 安装与约束块）整体删除：
-  /// 它只能贴一条「假顶栏」，并且会盖住刚恢复出来的原生栏。
   func buildTopBar() {
     configureAvatarControl()
+    var config = UIButton.Configuration.gray()
+    config.image = UIImage(systemName: "magnifyingglass")
+    config.imagePadding = 8
+    config.cornerStyle = .capsule
+    config.baseForegroundColor = .secondaryLabel
+    config.title = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? "搜索" : "搜吧、搜贴、搜人"
+    searchEntry.configuration = config
+    searchEntry.contentHorizontalAlignment = .leading
+    searchEntry.addTarget(self, action: #selector(openFollowingSearch), for: .touchUpInside)
+    searchEntry.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(searchEntry)
+    let safe = view.safeAreaLayoutGuide
+    NSLayoutConstraint.activate([
+      searchEntry.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+      searchEntry.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+      searchEntry.topAnchor.constraint(equalTo: safe.topAnchor, constant: 4),
+      searchEntry.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+    ])
   }
 
   /// 头像 control 装配（幂等）。宿主在页面 viewDidLoad **之前**就会读
@@ -94,11 +107,9 @@ extension TiebaHomeViewController {
     )
   }
 
-  /// 搜索占位随 AX 字号切换：标准字号完整占位，AX 用短标签（原生 searchBar 宽度有限）。
-  /// C3：搜索已交给原生 UISearchController，不再有自绘搜索胶囊需要重排。
   func updateTopBarTypography() {
     let accessibility = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-    searchController.searchBar.placeholder = accessibility ? "搜索" : "搜吧、搜贴、搜人"
+    searchEntry.configuration?.title = accessibility ? "搜索" : "搜吧、搜贴、搜人"
     applySignButton()
   }
 
@@ -168,8 +179,7 @@ extension TiebaHomeViewController {
     NSLayoutConstraint.activate([
       collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      // 全屏穿透：列表铺到屏幕顶，内容从悬浮顶栏（玻璃件）下滚过。
-      collectionView.topAnchor.constraint(equalTo: view.topAnchor),
+      collectionView.topAnchor.constraint(equalTo: searchEntry.bottomAnchor, constant: 8),
       collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
     dataSource = UICollectionViewDiffableDataSource<String, String>(
@@ -228,10 +238,6 @@ extension TiebaHomeViewController {
       applyListShift(CGPoint(x: origin.x - last.x, y: origin.y - last.y), isExternal: true)
     }
     lastListWindowOrigin = origin
-    // C3：系统栏可见后，顶部让位只有**一个口径** —— 系统安全区。导航栏与原生搜索框
-    // 的高度由 contentInsetAdjustmentBehavior = .automatic 自动折进
-    // adjustedContentInset；这里再手算 safeArea.top + 52 就是叠两遍（首行被推空）。
-    // 只补底部 20pt 呼吸（底部安全区同样由系统自动加）。
     let desiredInset = UIEdgeInsets(top: 0, left: 0, bottom: 20, right: 0)
     if collectionView.contentInset != desiredInset {
       collectionView.contentInset = desiredInset

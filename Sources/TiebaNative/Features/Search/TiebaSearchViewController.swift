@@ -1,9 +1,3 @@
-// 搜索页（旧实现）：原生 UISearchController（搜索栏进
-// navigationItem.searchController，不再用 36pt titleView 自绘框）+「贴/吧/人」放
-// searchBar.scopeButtonTitles + 排序收进导航栏右上角原生 UIMenu。
-// 2026-12 批（style.txt「搜索页」病灶）：旧实现把 TiebaSearchFieldBox 强塞
-// titleView、分段与排序条另占一整行（首屏 186pt、右侧 80% 空白、缺主题刷新）；
-// 现在搜索栏/分段/排序全部由系统导航栏承担，释放 76pt 死带，首屏 ~110pt。
 // 结果列表：贴 = 信息流行，吧/人 = 通用行；历史/建议 + 空态沿用既有视图。
 import UIKit
 
@@ -22,19 +16,9 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
     }
   }
 
-  /// 不要标题：搜索词在搜索框里，顶栏只留返回键 + 搜索栏（用户反馈）。
-  /// 空串（而非 nil）= 显式清掉路由表的默认标题。
-  var screenTitle: String? { "" }
-  /// 搜索栏由宿主 navigationItem 承载（见 installSearchBar）；同时声明给壳，
-  /// 这样主题切换等路径触发 syncNativeScreenChrome 时会重新落回，不会丢栏。
-  var screenSearchController: UISearchController? { searchController }
-  var screenHidesSearchBarWhenScrolling: Bool { false }
-
-  /// 原生搜索控制器：搜索栏挂在宿主 navigationItem.searchController 上，
-  /// 「贴 / 吧 / 人」进 searchBar.scopeButtonTitles（系统自带分段 + 动画），
-  /// 排序在导航栏右上角 UIMenu。不再自绘 36pt 搜索框/分段行/排序行。
-  let searchController = UISearchController(searchResultsController: nil)
-  var searchBar: UISearchBar { searchController.searchBar }
+  var screenTitle: String? { "搜索" }
+  let queryField = UISearchTextField(frame: .zero)
+  let scopeControl = UISegmentedControl(items: Tab.allCases.map(\.title))
   /// 排序按钮（导航栏右上角，原生 UIMenu；仅贴 tab 且已出结果时显示）。
   lazy var sortItem = UIBarButtonItem(
     image: UIImage(systemName: "arrow.up.arrow.down"),
@@ -42,7 +26,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
     target: nil,
     action: nil
   )
-  /// 本屏所在宿主（导航壳）：搜索栏与排序按钮都落在它的 navigationItem 上。
+  /// 本屏所在宿主（导航壳）：排序按钮都落在它的 navigationItem 上。
   weak var host: TiebaRouteHostViewController?
   let historyView = TiebaSearchHistoryView()
   let list = TiebaKindListContentView()
@@ -61,7 +45,6 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   /// 深链带进来的初始关键词（只消费一次，见 viewDidAppear）。
   private var initialKeyword: String
   private var didOpenSearch = false
-  var focusOnPresentation = false
 
   init(initialKeyword: String = "") {
     self.initialKeyword = initialKeyword
@@ -120,19 +103,18 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
       subview.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(subview)
     }
-    // 内容区顶边 = 安全区顶（原生搜索栏已占导航栏，不再有分段/排序两行 76pt 死带）。
     NSLayoutConstraint.activate([
       historyView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       historyView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      historyView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      historyView.topAnchor.constraint(equalTo: scopeControl.bottomAnchor, constant: 8),
       historyView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
       list.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       list.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      list.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      list.topAnchor.constraint(equalTo: scopeControl.bottomAnchor, constant: 8),
       list.bottomAnchor.constraint(equalTo: view.bottomAnchor),
       stateView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       stateView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      stateView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      stateView.topAnchor.constraint(equalTo: scopeControl.bottomAnchor, constant: 8),
       stateView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
     list.isHidden = true
@@ -165,30 +147,9 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
       // 首次进入才弹键盘，从帖子/吧详情返回保留搜索结果及阅读位置。
       DispatchQueue.main.async { [weak self] in
         guard let self, self.viewIfLoaded?.window != nil, !self.hasSearched else { return }
-        self.focusOnPresentation = true
-        self.searchController.isActive = true
-        if self.searchBar.searchTextField.becomeFirstResponder() {
-          self.focusOnPresentation = false
-        }
+        self.queryField.becomeFirstResponder()
       }
     }
-  }
-
-  override func viewWillAppear(_ animated: Bool) {
-    super.viewWillAppear(animated)
-    installSearchBar()
-    if hasSearched, !keyword.isEmpty { searchBar.text = keyword }
-  }
-
-  override func viewWillDisappear(_ animated: Bool) {
-    super.viewWillDisappear(animated)
-    // 搜索栏必须留到 pop 动画结束：在 viewWillDisappear 里摘掉会让导航栏
-    // 在退出转场的第一帧就少一行（用户反馈「退出搜索页顶部栏闪一下」）。
-  }
-
-  override func viewDidDisappear(_ animated: Bool) {
-    super.viewDidDisappear(animated)
-    uninstallSearchBar()
   }
 
   override func viewDidLayoutSubviews() {

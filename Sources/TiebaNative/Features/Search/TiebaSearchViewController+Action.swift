@@ -235,58 +235,34 @@ extension TiebaSearchViewController {
   }
 }
 
-// MARK: - UISearchBarDelegate
+// MARK: - 搜索输入
 
-extension TiebaSearchViewController: UISearchBarDelegate, UISearchControllerDelegate {
-  func didPresentSearchController(_ searchController: UISearchController) {
-    guard focusOnPresentation, !hasSearched else { return }
-    focusOnPresentation = false
-    searchController.searchBar.searchTextField.becomeFirstResponder()
-  }
-
-  func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
-    // 编辑态决定历史/建议区可见性（聚焦显示建议，收起键盘回结果）。
+extension TiebaSearchViewController: UITextFieldDelegate {
+  @objc func queryChanged() {
     updateChrome()
-    scheduleSuggestions(for: searchText)
+    scheduleSuggestions(for: queryField.text ?? "")
     refreshSuggestionDisplay()
   }
 
-  func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) {
+  @objc func queryFocusChanged() {
     updateChrome()
-    refreshSuggestionDisplay()
+    if queryField.isFirstResponder { refreshSuggestionDisplay() }
   }
 
-  func searchBarTextDidEndEditing(_ searchBar: UISearchBar) {
-    updateChrome()
+  func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+    guard textField.markedTextRange == nil else { return false }
+    submitQuery()
+    return false
   }
 
-  @objc func submitSearchField(_ field: UITextField) {
-    guard field.markedTextRange == nil else { return }
-    let text = (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !(text == keyword && isLoading) else { return }
+  @objc func submitQuery() {
+    if queryField.markedTextRange != nil { queryField.unmarkText() }
+    let text = (queryField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty, !(text == keyword && isLoading) else { return }
     commit(text)
   }
 
-  func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
-    submitSearchField(searchBar.searchTextField)
-  }
-
-  /// 「贴 / 吧 / 人」= 系统 scope bar 的选中项（替代旧实现自绘分段行）。
-  func searchBar(_ searchBar: UISearchBar, selectedScopeButtonIndexDidChange selectedScope: Int) {
-    handleScopeChange(selectedScope)
-  }
-
-  func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
-    // 系统搜索控制器的取消既清文本又收起搜索态（scope bar 一并消失）；
-    // 空文本点取消 = 返回上一屏（旧实现交互保留）。
-    if (searchBar.text ?? "").isEmpty {
-      TiebaNavigator.shared.goBack()
-      return
-    }
-    searchBar.text = ""
-    suggestTask?.cancel()
-    remoteSuggestions = []
-    refreshHistory()
-    updateChrome()
+  @objc func scopeChanged() {
+    handleScopeChange(scopeControl.selectedSegmentIndex)
   }
 }
