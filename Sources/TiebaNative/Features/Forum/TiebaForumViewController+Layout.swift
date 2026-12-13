@@ -180,17 +180,11 @@ extension TiebaForumViewController {
 
   func applyInsets() {
     guard pagingBuilt else { return }
-    // 头部占位和吸顶位置必须一致，二者相减后恰好是名片可滚动的高度。
-    let top = Int(ceil(view.safeAreaInsets.top))
-    if let constraint = pagingHeaderTop, constraint.constant != CGFloat(top) {
-      constraint.constant = CGFloat(top)
-    }
-    if pagingView.pinSectionHeaderVerticalOffset != top {
-      pagingView.pinSectionHeaderVerticalOffset = top
+    // 安全区仅计入滚动头；钉住的 section 会从列表视口永久扣掉高度。
+    let top = ceil(view.safeAreaInsets.top)
+    if let constraint = pagingHeaderTop, constraint.constant != top {
+      constraint.constant = top
       lastPagingHeaderHeight = -1
-      if pagingView.mainTableView.window != nil, !pagingView.validListDict.isEmpty {
-        pagingView.mainTableView.reloadData()
-      }
     }
     for board in boardLists.values {
       board.content.contentInsetTop = 0

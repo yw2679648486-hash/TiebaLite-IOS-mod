@@ -107,12 +107,15 @@ extension TiebaForumViewController {
     return 0
   }
 
-  /// 安装 JXPagingView：吧头作 tableHeaderView，板块胶囊栏作 pin section header。
+  /// 滚动头只为首屏留出空间，板块栏悬浮在全高列表上，不参与子列表裁剪。
   func installPaging() {
     guard !pagingBuilt else { return }
     pagingBuilt = true
     pagingView.translatesAutoresizingMaskIntoConstraints = false
     view.insertSubview(pagingView, belowSubview: fab)
+    view.insertSubview(boardsBar, aboveSubview: pagingView)
+    pagingView.mainTableView.sectionHeaderHeight = CGFloat.leastNormalMagnitude
+    pagingView.mainTableView.estimatedSectionHeaderHeight = 0
     NSLayoutConstraint.activate([
       pagingView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       pagingView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -122,7 +125,7 @@ extension TiebaForumViewController {
     pagingView.mainTableView.backgroundColor = TiebaListAppearance.pageBackground
     pagingView.backgroundColor = TiebaListAppearance.pageBackground
     pagingView.mainTableView.showsVerticalScrollIndicator = false
-    // 吸顶栏回调：底部胶囊点按 → 程序化切页（与横滑共用同一入口）。
+    // 胶囊点按与横滑共用切页入口。
     boardsBar.onSelect = { [weak self] index in
       self?.switchBoard(to: index, animated: true)
     }
@@ -141,7 +144,8 @@ extension TiebaForumViewController {
       top,
       header.leadingAnchor.constraint(equalTo: pagingHeaderHost.leadingAnchor),
       header.trailingAnchor.constraint(equalTo: pagingHeaderHost.trailingAnchor),
-      header.bottomAnchor.constraint(equalTo: pagingHeaderHost.bottomAnchor),
+      header.bottomAnchor.constraint(
+        equalTo: pagingHeaderHost.bottomAnchor, constant: -TiebaForumBoardsBarView.barHeight),
     ])
     applyInsets()
     let width = max(view.bounds.width, 1)
@@ -153,13 +157,15 @@ extension TiebaForumViewController {
     stateView.isHidden = true
     removeStateHeader()
     pagingView.isHidden = false
+    layoutFloatingBoards()
     boardsBar.isHidden = false
     view.setNeedsLayout()
   }
 
   func pagingHeaderHeight(forWidth width: CGFloat) -> Int {
     guard let pagingHeader else { return 0 }
-    return pagingView.pinSectionHeaderVerticalOffset + Int(ceil(pagingHeader.headerHeight(forWidth: width)))
+    let cardHeight = ceil(pagingHeader.headerHeight(forWidth: width))
+    return Int(ceil(view.safeAreaInsets.top) + cardHeight + TiebaForumBoardsBarView.barHeight)
   }
 
   /// 切板块：同步吸顶栏/页头，程序化横滑到目标子页；已加载过的板块保留数据与滚动位置。
@@ -212,6 +218,17 @@ extension TiebaForumViewController {
   func loadBoardIfNeeded(_ index: Int) {
     guard boards.indices.contains(index) else { return }
     guard buckets[index].isEmpty, !loadingBoards.contains(index) else { return }
+    // 新板块从首帖开始。等分页器把当前列表切换完，再让首行露在胶囊下。
+    Task { @MainActor [weak self] in
+      guard let self, self.currentTab == index, self.pagingBuilt else { return }
+      let table = self.pagingView.mainTableView
+      let width = max(self.view.bounds.width, 1)
+      guard let header = self.pagingHeader else { return }
+      let collapsed = ceil(header.headerHeight(forWidth: width))
+      if table.contentOffset.y > collapsed, !table.isDragging {
+        table.setContentOffset(CGPoint(x: 0, y: collapsed), animated: false)
+      }
+    }
     load(tab: index, page: 1)
   }
 
@@ -240,11 +257,11 @@ extension TiebaForumViewController: JXPagingViewDelegate {
   }
 
   func heightForPinSectionHeader(in pagingView: JXPagingView) -> Int {
-    Int(TiebaForumBoardsBarView.barHeight.rounded())
+    0
   }
 
   func viewForPinSectionHeader(in pagingView: JXPagingView) -> UIView {
-    boardsBar
+    UIView(frame: .zero)
   }
 
   func numberOfLists(in pagingView: JXPagingView) -> Int {
@@ -259,12 +276,23 @@ extension TiebaForumViewController: JXPagingViewDelegate {
   }
 
   func pagingView(_ pagingView: JXPagingView, mainTableViewDidScroll scrollView: UIScrollView) {
-    guard let header = pagingHeader, header.bounds.height > 0 else { return }
-    // 顶栏标题与名片交替出现。使用实际滚动距离，反向拖动时同步复原。
-    let offset = max(0, scrollView.contentOffset.y)
-    let progress = min(1, offset / header.bounds.height)
+    layoutFloatingBoards()
+  }
+
+  func layoutFloatingBoards() {
+    guard pagingBuilt, let header = pagingHeader, lastPagingHeaderHeight > 0 else { return }
+    let top = ceil(view.safeAreaInsets.top)
+    let height = TiebaForumBoardsBarView.barHeight
+    let offset = pagingView.mainTableView.contentOffset.y
+    let cardHeight = max(1, CGFloat(lastPagingHeaderHeight) - height - top)
+    let y = top + max(0, cardHeight - offset)
+    let frame = CGRect(x: 0, y: y, width: view.bounds.width, height: height)
+    if boardsBar.frame != frame { boardsBar.frame = frame }
+    let progress = min(1, max(0, offset / cardHeight))
     compactForumTitle.alpha = min(1, max(0, (progress - 0.45) / 0.4))
-    header.alpha = 1 - progress
+    // 名片底部通过导航栏后才完全消失，避免首帖尚未滑到顶端时提前清空上方。
+    let fadeDistance = max(1, cardHeight + top)
+    header.alpha = 1 - min(1, max(0, offset / fadeDistance))
     header.isUserInteractionEnabled = header.alpha > 0.2
   }
 }

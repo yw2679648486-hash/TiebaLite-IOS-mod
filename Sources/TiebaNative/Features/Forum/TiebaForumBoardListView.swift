@@ -49,7 +49,7 @@ final class TiebaForumBoardListView: UIView, JXPagingViewListViewDelegate {
     addSubview(status)
     NSLayoutConstraint.activate([
       status.centerXAnchor.constraint(equalTo: centerXAnchor),
-      status.topAnchor.constraint(equalTo: topAnchor, constant: 48),
+      status.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: TiebaForumBoardsBarView.barHeight + 24),
       status.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
     ])
     NSLayoutConstraint.activate([

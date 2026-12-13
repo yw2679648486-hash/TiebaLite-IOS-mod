@@ -60,7 +60,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   /// 当前生效的板块序（首屏由 frs/page.nav_tab_info 解析；无 navTab 时回退三档）。
   var boards: [TiebaForumBoard] = TiebaForumBoards.fallback
   var boardsResolved = false
-  /// 吸顶板块胶囊栏（JXPagingView 的 pin section header）。
+  /// 悬浮板块栏，与主表同级，帖子可以从下方滚过。
   let boardsBar = TiebaForumBoardsBarView(frame: .zero)
   /// 吧头（JXPagingView 的 tableHeaderView）：动态模式下只留吧名片，三行交给吸顶栏。
   var pagingHeader: TiebaForumHeaderView?
@@ -227,8 +227,8 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
       if lastPagingHeaderHeight != height {
         lastPagingHeaderHeight = height
         pagingView.resizeTableHeaderViewHeight(animatable: false, duration: 0)
-        self.pagingView(pagingView, mainTableViewDidScroll: pagingView.mainTableView)
       }
+      layoutFloatingBoards()
     }
     if let stateHeader, columnWidth > 0 {
       if let stateHeaderWidth, abs(stateHeaderWidth.constant - columnWidth) > 0.5 {

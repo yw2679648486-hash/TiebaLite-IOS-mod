@@ -535,11 +535,18 @@ extension TiebaForumViewController {
     presenterViewController.present(sheet, animated: true)
   }
 
+  func scrollForumToTop() {
+    guard pagingBuilt else { return }
+    // 先归零子列表，否则联动滚动会把主表重新推回顶部控件后方。
+    boardLists[currentTab]?.scrollToTop(animated: false)
+    pagingView.mainTableView.setContentOffset(.zero, animated: !TiebaReduceMotion.isEnabled)
+  }
+
   func handleFabPress() {
     switch fabFunction {
     case "back_to_top":
       revealFabIfHidden()
-      boardLists[currentTab]?.scrollToTop(animated: true)
+      scrollForumToTop()
     default:
       refreshFromFab()
     }
@@ -547,7 +554,7 @@ extension TiebaForumViewController {
 
   /// FAB 刷新：回顶 + 重拉当前分段（原实现还伪造 -60 偏移强拉刷新控件，原生不必）。
   func refreshFromFab() {
-    if lastScrollY > 1 { boardLists[currentTab]?.scrollToTop(animated: true) }
+    scrollForumToTop()
     revealFabIfHidden()
     animateRefreshGlyph()
     isUserRefresh = true
