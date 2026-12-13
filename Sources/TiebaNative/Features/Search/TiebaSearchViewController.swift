@@ -60,6 +60,8 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   var keyword = ""
   /// 深链带进来的初始关键词（只消费一次，见 viewDidAppear）。
   private var initialKeyword: String
+  private var didOpenSearch = false
+  var focusOnPresentation = false
 
   init(initialKeyword: String = "") {
     self.initialKeyword = initialKeyword
@@ -153,16 +155,29 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
     // 排序按钮只在贴 tab 出结果后出现：数据/主题变化后向宿主同步一次顶栏。
     syncBarItems()
     // 深链带关键词（tiebalite://search?q=…）：出现后直接出结果，不再抢焦点。
+    guard !didOpenSearch else { return }
+    didOpenSearch = true
     if !initialKeyword.isEmpty, !hasSearched {
       let keyword = initialKeyword
       initialKeyword = ""
       commit(keyword)
+    } else if !hasSearched {
+      // 首次进入才弹键盘，从帖子/吧详情返回保留搜索结果及阅读位置。
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.viewIfLoaded?.window != nil, !self.hasSearched else { return }
+        self.focusOnPresentation = true
+        self.searchController.isActive = true
+        if self.searchBar.searchTextField.becomeFirstResponder() {
+          self.focusOnPresentation = false
+        }
+      }
     }
   }
 
   override func viewWillAppear(_ animated: Bool) {
     super.viewWillAppear(animated)
     installSearchBar()
+    if hasSearched, !keyword.isEmpty { searchBar.text = keyword }
   }
 
   override func viewWillDisappear(_ animated: Bool) {

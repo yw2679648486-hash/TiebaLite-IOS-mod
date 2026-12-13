@@ -46,12 +46,15 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable, Tie
     target: self,
     action: #selector(handleSortTap)
   )
-  /// 原生搜索：宿主把它落到 navigationItem.searchController（页面自持一份便于复用）。
+  // 关注页只作为搜索入口，输入、联想与结果由独立搜索页统一处理。
+  var pendingSearchKeyword: String?
+  var openingSearch = false
   lazy var searchController: UISearchController = {
     let controller = UISearchController(searchResultsController: nil)
     controller.searchBar.placeholder = "搜吧、搜贴、搜人"
     controller.searchBar.delegate = self
-    // 本页搜索是「提交后压搜索页」：不就地展示结果，因此不要背景遮罩。
+    controller.delegate = self
+    controller.hidesNavigationBarDuringPresentation = false
     controller.obscuresBackgroundDuringPresentation = false
     return controller
   }()
@@ -253,6 +256,7 @@ final class TiebaHomeViewController: UIViewController, TiebaTabReselectable, Tie
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    openingSearch = false
     guard pendingAppearanceRefresh else { return }
     pendingAppearanceRefresh = false
     applyAppearanceRefresh()

@@ -115,7 +115,9 @@ enum TiebaSearchAPI {
       return ThreadHit(id: id, keyword: keyword, item: typed)
     }
     let hasMore = (TiebaSimpleRowParser.double(data["has_more"] ?? data["hasMore"]) ?? 0) == 1
-    threadPageCache.setObject(ThreadPageBox(hits: hits, hasMore: hasMore), forKey: cacheKey)
+    if !hits.isEmpty {
+      threadPageCache.setObject(ThreadPageBox(hits: hits, hasMore: hasMore), forKey: cacheKey)
+    }
     return (hits, hasMore)
   }
 
@@ -449,6 +451,10 @@ enum TiebaSearchAPI {
     captureBaiduId(response.setCookies)
     guard let object = try? JSONSerialization.jsonObject(with: response.bodyData) as? [String: Any]
     else { throw TiebaForumAPIError.invalidResponse }
+    if let code = TiebaSimpleRowParser.double(object["no"] ?? object["error_code"]), code != 0 {
+      let message = TiebaSimpleRowParser.string(object["error"] ?? object["error_msg"]) ?? ""
+      throw TiebaViewModelError(code: code, message: message.isEmpty ? "搜索失败，请重试" : message)
+    }
     return object
   }
 

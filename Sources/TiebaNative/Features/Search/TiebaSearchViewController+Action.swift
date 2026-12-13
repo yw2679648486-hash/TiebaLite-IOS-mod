@@ -237,7 +237,13 @@ extension TiebaSearchViewController {
 
 // MARK: - UISearchBarDelegate
 
-extension TiebaSearchViewController: UISearchBarDelegate {
+extension TiebaSearchViewController: UISearchBarDelegate, UISearchControllerDelegate {
+  func didPresentSearchController(_ searchController: UISearchController) {
+    guard focusOnPresentation, !hasSearched else { return }
+    focusOnPresentation = false
+    searchController.searchBar.searchTextField.becomeFirstResponder()
+  }
+
   func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
     // 编辑态决定历史/建议区可见性（聚焦显示建议，收起键盘回结果）。
     updateChrome()
@@ -254,9 +260,15 @@ extension TiebaSearchViewController: UISearchBarDelegate {
     updateChrome()
   }
 
+  @objc func submitSearchField(_ field: UITextField) {
+    guard field.markedTextRange == nil else { return }
+    let text = (field.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !(text == keyword && isLoading) else { return }
+    commit(text)
+  }
+
   func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
-    searchBar.resignFirstResponder()
-    commit(searchBar.text ?? "")
+    submitSearchField(searchBar.searchTextField)
   }
 
   /// 「贴 / 吧 / 人」= 系统 scope bar 的选中项（替代旧实现自绘分段行）。

@@ -86,6 +86,15 @@ extension TiebaSearchViewController {
     guard let next = Tab(rawValue: index), next != activeTab else { return }
     TiebaSceneHaptics.fire("segment")
     activeTab = next
+    let input = (searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    if searchBar.searchTextField.isFirstResponder {
+      guard searchBar.searchTextField.markedTextRange == nil, !input.isEmpty else { return }
+      if input != keyword {
+        commit(input)
+        return
+      }
+      searchBar.searchTextField.resignFirstResponder()
+    }
     updateChrome()
     guard hasSearched, !keyword.isEmpty else { return }
     if searchedTabs.contains(next) {
@@ -110,8 +119,9 @@ extension TiebaSearchViewController {
   func commit(_ text: String) {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
+    focusOnPresentation = false
     searchBar.text = trimmed
-    searchBar.resignFirstResponder()
+    searchBar.searchTextField.resignFirstResponder()
     suggestTask?.cancel()
     remoteSuggestions = []
     suggestions = []
@@ -121,15 +131,16 @@ extension TiebaSearchViewController {
     }
     if trimmed == keyword, hasSearched {
       updateChrome()
+      if !isLoading && currentCount == 0 { runSearch(reset: true) }
       return
     }
     keyword = trimmed
     hasSearched = true
-    // 新关键词：三桶全清 + 已搜集合只剩当前 tab（与旧实现"换词即重置"同）。
+    // 响应成功后才标记该分类已搜，避免快速切换后把取消的请求当成空结果。
     threadHits = []
     forumHits = []
     userHits = []
-    searchedTabs = [activeTab]
+    searchedTabs.removeAll()
     expandedIds = []
     // F-F：纯数字（≤20 位）= 可能是贴吧号，与普通搜索**并行**按 uid 查人。
     cancelUIDMatch()

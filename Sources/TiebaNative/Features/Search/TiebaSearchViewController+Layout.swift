@@ -17,9 +17,13 @@ extension TiebaSearchViewController {
       preconditionFailure("搜索页必须挂在 TiebaRouteHostViewController 下")
     }
     self.host = host
+    host.definesPresentationContext = true
+    searchController.delegate = self
     searchController.searchBar.delegate = self
     searchController.searchBar.placeholder = "搜吧、搜贴、搜人"
     searchController.searchBar.returnKeyType = .search
+    searchBar.searchTextField.addTarget(
+      self, action: #selector(submitSearchField(_:)), for: .editingDidEndOnExit)
     searchController.searchBar.autocorrectionType = .no
     searchController.searchBar.autocapitalizationType = .none
     // 「贴 / 吧 / 人」= 系统分段（scope bar），替代旧实现自绘 UISegmentedControl。
@@ -98,7 +102,7 @@ extension TiebaSearchViewController {
   func updateChrome() {
     // 聚焦就进历史/建议区（含"搜索后再点搜索框改词"，输入中的联想词才有地方显示）；
     // 收起键盘（commit / 滚动列表）立刻回到结果列表。
-    let editing = searchBar.isFirstResponder
+    let editing = searchBar.searchTextField.isFirstResponder
     let showHistory = !hasSearched || editing
     historyView.isHidden = !showHistory
     if showHistory {
