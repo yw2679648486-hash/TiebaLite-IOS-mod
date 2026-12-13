@@ -46,6 +46,9 @@ extension TiebaForumViewController {
       guard let self, self.currentTab == index, !self.isLoading else { return }
       self.load(tab: index, page: 1)
     }, for: .touchUpInside)
+    let inner = view.scrollView()
+    inner.panGestureRecognizer.addTarget(self, action: #selector(trackForumPan(_:)))
+    if #available(iOS 26.0, *) { inner.topEdgeEffect.isHidden = readingPosts }
     boardLists[index] = view
     return view
   }
@@ -125,6 +128,9 @@ extension TiebaForumViewController {
     pagingView.mainTableView.backgroundColor = TiebaListAppearance.pageBackground
     pagingView.backgroundColor = TiebaListAppearance.pageBackground
     pagingView.mainTableView.showsVerticalScrollIndicator = false
+    pagingView.mainTableView.panGestureRecognizer.addTarget(
+      self, action: #selector(trackForumPan(_:)))
+    configureForumGestures()
     // 胶囊点按与横滑共用切页入口。
     boardsBar.onSelect = { [weak self] index in
       self?.switchBoard(to: index, animated: true)
@@ -158,14 +164,14 @@ extension TiebaForumViewController {
     removeStateHeader()
     pagingView.isHidden = false
     layoutFloatingBoards()
-    boardsBar.isHidden = false
+    boardsBar.isHidden = readingPosts
     view.setNeedsLayout()
   }
 
   func pagingHeaderHeight(forWidth width: CGFloat) -> Int {
     guard let pagingHeader else { return 0 }
     let cardHeight = ceil(pagingHeader.headerHeight(forWidth: width))
-    return Int(ceil(view.safeAreaInsets.top) + cardHeight + TiebaForumBoardsBarView.barHeight)
+    return Int(forumTop + cardHeight + TiebaForumBoardsBarView.barHeight)
   }
 
   /// 切板块：同步吸顶栏/页头，程序化横滑到目标子页；已加载过的板块保留数据与滚动位置。
@@ -232,6 +238,72 @@ extension TiebaForumViewController {
     load(tab: index, page: 1)
   }
 
+  func configureForumGestures() {
+    guard let pop = navigationController?.interactivePopGestureRecognizer,
+          configuredPopGesture !== pop else { return }
+    configuredPopGesture = pop
+    pagingView.listContainerView.scrollView.panGestureRecognizer.require(toFail: pop)
+  }
+
+  // 主表与子列表同时识别纵向手势。取手指位移而不是两个滚动视图交接时的偏移量。
+  @objc func trackForumPan(_ pan: UIPanGestureRecognizer) {
+    let mainPan = pagingView.mainTableView.panGestureRecognizer
+    if pan !== mainPan, mainPan.state == .began || mainPan.state == .changed { return }
+    let translation = pan.translation(in: view)
+    switch pan.state {
+    case .began:
+      forumPanOrigin = 0
+      fallthrough
+    case .changed, .ended:
+      let delta = translation.y - forumPanOrigin
+      guard abs(delta) >= 14, abs(translation.y) > abs(translation.x) else { return }
+      forumPanOrigin = translation.y
+      pendingBarHide = delta < 0
+      if pendingBarHide {
+        layoutFloatingBoards()
+        updateReadingBars()
+      } else {
+        setReadingPosts(false)
+      }
+    case .cancelled, .failed:
+      pendingBarHide = readingPosts
+      layoutFloatingBoards()
+    default: break
+    }
+  }
+
+  func updateReadingBars() {
+    guard pagingBuilt, lastPagingHeaderHeight > 0 else { return }
+    let offset = pagingView.mainTableView.contentOffset.y
+    let collapse = max(1, CGFloat(lastPagingHeaderHeight) - forumTop)
+    if pendingBarHide, offset >= collapse - 1 {
+      setReadingPosts(true)
+    } else if readingPosts, offset < collapse - 14 {
+      setReadingPosts(false)
+    }
+  }
+
+  func setReadingPosts(_ hidden: Bool) {
+    if !hidden { pendingBarHide = false }
+    if !hidden && !readingPosts { layoutFloatingBoards() }
+    guard hidden != readingPosts, view.window != nil,
+          let nav = navigationController, let host = parent,
+          nav.topViewController === host, nav.transitionCoordinator == nil else { return }
+    if hidden {
+      guard !UIAccessibility.isVoiceOverRunning, !buckets[currentTab].isEmpty else { return }
+      expandedForumTop = ceil(view.safeAreaInsets.top)
+    }
+    readingPosts = hidden
+    boardsBar.isHidden = hidden
+    layoutFloatingBoards()
+    if #available(iOS 26.0, *) {
+      pagingView.mainTableView.topEdgeEffect.isHidden = hidden
+      pagingView.listContainerView.scrollView.topEdgeEffect.isHidden = hidden
+      for board in boardLists.values { board.scrollView().topEdgeEffect.isHidden = hidden }
+    }
+    nav.setNavigationBarHidden(hidden, animated: !TiebaReduceMotion.isEnabled)
+  }
+
   /// 页头已收拢时，列表顶部继续下拉 → 把 mainTableView 同步回拉，恢复吧头。
   /// JXPagingView 原生只处理「列表向下滚到页头收拢」，不处理反向展开。
   func pullBackPagingHeader(from scrollView: UIScrollView, boardIndex: Int) {
@@ -277,19 +349,24 @@ extension TiebaForumViewController: JXPagingViewDelegate {
 
   func pagingView(_ pagingView: JXPagingView, mainTableViewDidScroll scrollView: UIScrollView) {
     layoutFloatingBoards()
+    updateReadingBars()
   }
 
   func layoutFloatingBoards() {
     guard pagingBuilt, let header = pagingHeader, lastPagingHeaderHeight > 0 else { return }
-    let top = ceil(view.safeAreaInsets.top)
+    let top = forumTop
     let height = TiebaForumBoardsBarView.barHeight
     let offset = pagingView.mainTableView.contentOffset.y
     let cardHeight = max(1, CGFloat(lastPagingHeaderHeight) - height - top)
-    let y = top + max(0, cardHeight - offset)
+    // 上滑时栏目随滚动头移出屏幕；反向翻阅则悬在导航栏下方。
+    let naturalY = top + cardHeight - offset
+    let followsScroll = pendingBarHide && !buckets[currentTab].isEmpty && !UIAccessibility.isVoiceOverRunning
+    let y = followsScroll ? naturalY : max(top, naturalY)
+    boardsBar.alpha = followsScroll ? min(1, max(0, (naturalY + height - top) / height)) : 1
     let frame = CGRect(x: 0, y: y, width: view.bounds.width, height: height)
     if boardsBar.frame != frame { boardsBar.frame = frame }
     let progress = min(1, max(0, offset / cardHeight))
-    compactForumTitle.alpha = min(1, max(0, (progress - 0.45) / 0.4))
+    compactForumTitle.alpha = followsScroll ? 0 : min(1, max(0, (progress - 0.45) / 0.4))
     // 名片底部通过导航栏后才完全消失，避免首帖尚未滑到顶端时提前清空上方。
     let fadeDistance = max(1, cardHeight + top)
     header.alpha = 1 - min(1, max(0, offset / fadeDistance))

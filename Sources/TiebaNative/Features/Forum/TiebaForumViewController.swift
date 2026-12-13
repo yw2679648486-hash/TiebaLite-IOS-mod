@@ -11,6 +11,16 @@ import UIKit
 final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   var contentSizeRegistration: UITraitChangeRegistration?
   var screenTitle: String? { nil }
+  var screenPrefersNavigationBarHidden: Bool { readingPosts }
+  var readingPosts = false
+  var pendingBarHide = false
+  var forumPanOrigin: CGFloat = 0
+  weak var configuredPopGesture: UIGestureRecognizer?
+  // 收栏会改变 safeAreaInsets。保留原有的滚动头高度，防止正文随之跳动。
+  var expandedForumTop: CGFloat = 0
+  var forumTop: CGFloat {
+    max(expandedForumTop, ceil(view.safeAreaInsets.top))
+  }
   var screenTitleView: UIView? { compactForumTitle }
   lazy var compactForumTitle: UILabel = {
     let title = UILabel()
@@ -214,6 +224,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
     (parent as? TiebaRouteHostViewController)?.syncNativeScreenChrome()
+    if pagingBuilt { configureForumGestures() }
   }
 
   override func viewDidLayoutSubviews() {

@@ -43,7 +43,7 @@ extension TiebaForumViewController {
       stateView.isHidden = true
       removeStateHeader()
       pagingView.isHidden = false
-      boardsBar.isHidden = false
+      boardsBar.isHidden = readingPosts
       return
     }
     stateView.isHidden = true
@@ -181,7 +181,10 @@ extension TiebaForumViewController {
   func applyInsets() {
     guard pagingBuilt else { return }
     // 安全区仅计入滚动头；钉住的 section 会从列表视口永久扣掉高度。
-    let top = ceil(view.safeAreaInsets.top)
+    if !readingPosts, navigationController?.isNavigationBarHidden != true {
+      expandedForumTop = ceil(view.safeAreaInsets.top)
+    }
+    let top = forumTop
     if let constraint = pagingHeaderTop, constraint.constant != top {
       constraint.constant = top
       lastPagingHeaderHeight = -1

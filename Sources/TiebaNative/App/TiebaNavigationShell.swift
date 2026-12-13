@@ -63,6 +63,12 @@ extension TiebaRootNavigationController: UIGestureRecognizerDelegate {
     // 注意：这里只加准入判断，**不替换系统手势**（替换会丢 iOS 26 转场联动）。
     guard let host = gestureRecognizer.view else { return true }
     let point = gestureRecognizer.location(in: host)
+    // 吧页内置横向分页器覆盖全屏，给系统返回手势保留起始边缘。
+    if let route = topViewController as? TiebaRouteHostViewController,
+       route.nativeScreen is TiebaForumViewController {
+      let rtl = host.effectiveUserInterfaceLayoutDirection == .rightToLeft
+      if (rtl ? host.bounds.maxX - point.x : point.x - host.bounds.minX) <= 24 { return true }
+    }
     return !TiebaInteractivePopGuard.shouldBlockInteractivePop(at: point, in: host)
   }
 }
