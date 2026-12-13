@@ -295,7 +295,12 @@ extension TiebaKindListContentView: UICollectionViewDelegate {
   /// 那一趟正是"首屏要立刻画准"的时刻。
   private func syncRemeasureWindow(count: Int) -> ClosedRange<Int> {
     guard count > 0 else { return 0...0 }
-    let visible = collectionView.indexPathsForVisibleItems.map(\.item)
+    // 换页时 UIKit 可能还报告旧页的可见行。先剔除失效下标，
+    // 否则从长列表切到单条吧结果时，闭区间下界会超过上界。
+    let visible = collectionView.indexPathsForVisibleItems.compactMap { path -> Int? in
+      guard path.section == 0, path.item >= 0, path.item < count else { return nil }
+      return path.item
+    }
     guard let low = visible.min(), let high = visible.max() else {
       return 0...min(count - 1, 8)
     }
