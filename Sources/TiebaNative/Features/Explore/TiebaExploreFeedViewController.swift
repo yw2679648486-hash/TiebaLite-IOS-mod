@@ -60,6 +60,7 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
   var likeMirror: [String: Bool] = [:]
   var pageTag = ""
   var page = 1
+  let followedFeed = TiebaFollowedForumFeed()
   var hasMore = false
   /// 数据代际：reload 重拉首屏时自增。在飞的翻页回包若代际已变就整包丢弃，
   /// 否则「触底翻页中下拉刷新」会把旧页 items 追加到新首屏之后（分页竞态）。

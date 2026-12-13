@@ -472,3 +472,27 @@ public nonisolated struct TiebaTypedFeedRowInput: Hashable, Sendable {
     return true
   }
 }
+
+extension TiebaTypedFeedItem {
+  nonisolated var feedIdentity: String {
+    threadId.isEmpty || threadId == "0" ? "row:" + id : "thread:" + threadId
+  }
+}
+
+extension Array where Element == TiebaTypedFeedItem {
+  // 保持第一处位置，后续页只有时间更新时才替换卡片。
+  nonisolated func uniqueThreads() -> [TiebaTypedFeedItem] {
+    var result: [TiebaTypedFeedItem] = []
+    var positions: [String: Int] = [:]
+    for item in self {
+      let key = item.feedIdentity
+      if let index = positions[key] {
+        if item.lastTime > result[index].lastTime { result[index] = item }
+      } else {
+        positions[key] = result.count
+        result.append(item)
+      }
+    }
+    return result
+  }
+}

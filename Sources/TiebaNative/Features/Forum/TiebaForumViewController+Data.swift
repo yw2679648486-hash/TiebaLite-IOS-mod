@@ -27,7 +27,16 @@ extension TiebaForumViewController {
     inFlightLoads = inFlightLoads.filter { $0.tab != tab }
   }
 
+  func setBoardStatus(_ tab: Int, _ message: String?, loading: Bool = false) {
+    let board = boardList(at: tab)
+    board.status.setTitle(message, for: .normal)
+    board.status.isHidden = message == nil
+    board.status.isEnabled = !loading
+    board.content.isHidden = message != nil
+  }
+
   func load(tab: Int, page: Int) {
+    guard pagingBuilt, tab == currentTab else { return }
     guard !forumName.isEmpty else {
       showState(.error("缺少吧名"))
       return
@@ -45,18 +54,22 @@ extension TiebaForumViewController {
       boardLists[tab]?.endRefreshing()
       return
     }
+    invalidateInFlight(tab: tab)
     inFlightLoads.insert(loadKey)
     loadSeq += 1
     let seq = loadSeq
+    isLoadingMore = false
+    loadingBoards.insert(tab)
     if page == 1, buckets[tab].isEmpty {
-      loadingBoards.insert(tab)
+      setBoardStatus(tab, "正在加载…", loading: true)
       if tab == currentTab { boardLists[tab]?.content.footerState = .loading }
     }
     Task { @MainActor in
+      guard seq == self.loadSeq, tab == self.currentTab else { return }
       defer {
-        self.inFlightLoads.remove(loadKey)
-        self.loadingBoards.remove(tab)
         if seq == self.loadSeq {
+          self.inFlightLoads.remove(loadKey)
+          self.loadingBoards.remove(tab)
           self.isUserRefresh = false
           self.boardLists[tab]?.endRefreshing()
         }
@@ -74,7 +87,7 @@ extension TiebaForumViewController {
         guard seq == self.loadSeq else { return }
         if page == 1, self.buckets[tab].isEmpty {
           self.recordVisitIfNeeded()
-          self.showState(.error(self.message(from: error)))
+          self.setBoardStatus(tab, "加载失败，点击重试")
         } else if page > 1 {
           TiebaStatusPill.shared.show(message: "加载失败", style: .error)
         }
@@ -90,11 +103,11 @@ extension TiebaForumViewController {
       if !result.classifies.isEmpty { classifies = result.classifies }
     }
     if page == 1 {
-      buckets[tab] = result.threads
+      buckets[tab] = result.threads.uniqueThreads()
       pages[tab] = 1
     } else {
       // 上限 200 条（原 MAX_THREADS_PER_LIST，长翻页不无限增长）。
-      buckets[tab] = Array((buckets[tab] + result.threads).suffix(200))
+      buckets[tab] = Array((buckets[tab] + result.threads).uniqueThreads().suffix(200))
       pages[tab] = page
     }
     hasMores[tab] = result.hasMore
@@ -111,10 +124,12 @@ extension TiebaForumViewController {
     updateHeader()
     refreshMoreMenu()
     if makeTypedInputs().isEmpty {
+      setBoardStatus(tab, "暂无可显示的帖子，点击刷新")
       publish(fresh: page == 1)
       // 分页就绪后空态不再全屏盖住吧头/吸顶栏（板块可继续切）。
       if !pagingBuilt { showState(.empty) }
     } else {
+      setBoardStatus(tab, nil)
       boardLists[tab]?.content.footerState = hasMores[tab] ? .more : .none
       // 分页只看同页键重推（pageSeq 只在刷新/切 tab 的 fresh 发布里动），
       // 否则每次加载更多都换页键整页重测。
@@ -140,7 +155,7 @@ extension TiebaForumViewController {
       // 否则用户停在这一屏没有任何再试一次的入口。
       var didFail = false
       defer {
-        self.isLoadingMore = false
+        if seq == self.loadSeq { self.isLoadingMore = false }
         // 页脚是所有 tab 共享的：请求期间切了 tab 就别拿旧 tab 的结果覆写它
         //（会把有更多内容的新 tab 置成"没有更多了"，只剩触底自动加载）。
         if tab == self.currentTab, seq == self.loadSeq {
@@ -157,6 +172,7 @@ extension TiebaForumViewController {
         guard tab == self.currentTab, seq == self.loadSeq else { return }
         self.apply(result, tab: tab, page: next, timeType: pageSemantics.timeType)
       } catch {
+        guard seq == self.loadSeq, tab == self.currentTab else { return }
         didFail = true
         TiebaStatusPill.shared.show(message: "加载失败", style: .error)
       }
@@ -194,6 +210,7 @@ extension TiebaForumViewController {
     )
     let blockFilter = TiebaPostBlockFilter.load()
     let timeType = semantics(currentTab).timeType
+    var displayed = Set<String>()
     var inputs: [TiebaTypedFeedRowInput] = []
     inputs.reserveCapacity(buckets[currentTab].count + 4)
 
@@ -206,6 +223,7 @@ extension TiebaForumViewController {
          blockFilter.isUserBlocked(uid: thread.authorId, name: thread.authorName) {
         return
       }
+      guard displayed.insert(thread.feedIdentity).inserted else { return }
       inputs.append(TiebaTypedFeedRowInput(
         item: thread,
         options: options,
@@ -215,7 +233,7 @@ extension TiebaForumViewController {
       ))
     }
 
-    for thread in pinnedThreads() {
+    for thread in pinnedThreads() where !buckets[currentTab].isEmpty {
       appendIfVisible(thread, timeType: "last")
     }
     for thread in buckets[currentTab] where !thread.isTop {

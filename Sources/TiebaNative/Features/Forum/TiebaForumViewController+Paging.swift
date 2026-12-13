@@ -12,6 +12,7 @@ extension TiebaForumViewController {
     if let existing = drivers[index] { return existing }
     let list = boardList(at: index).content
     let driver = TiebaRowPageDriver(list: list, keyPrefix: "forum-\(forumName)-\(index)")
+    driver.updateWidth(view.bounds.width)
     drivers[index] = driver
     return driver
   }
@@ -41,22 +42,26 @@ extension TiebaForumViewController {
     view.onDidAppear = { [weak self] index in
       self?.handleBoardDidAppear(index)
     }
+    view.status.addAction(UIAction { [weak self] _ in
+      guard let self, self.currentTab == index, !self.isLoading else { return }
+      self.load(tab: index, page: 1)
+    }, for: .touchUpInside)
     boardLists[index] = view
     return view
   }
 
-  /// 首屏：先拿服务端 navTab（frs/page rn=1），失败静默回退三档，然后安装分页。
+  /// 列表和栏目共用首屏。
   func startBootstrap() {
     let forumName = self.forumName
     Task { @MainActor in
+      var initial: TiebaForumFeedPage?
       var resolved: [TiebaForumBoard]?
       do {
         let snapshot = try await TiebaForumBoardAPI.bootstrap(forumName: forumName)
-        if !snapshot.boards.isEmpty {
-          resolved = snapshot.boards
-          if let card = snapshot.card { self.card = card }
-          if !snapshot.classifies.isEmpty { self.classifies = snapshot.classifies }
-        }
+        initial = snapshot
+        if let tabs = snapshot.boards, !tabs.isEmpty { resolved = tabs }
+        if let card = snapshot.card { self.card = card }
+        self.classifies = snapshot.classifies
       } catch {
         // 无网络/接口异常：回退既有三档；板块列表自己的首屏请求会给出错误态。
       }
@@ -65,8 +70,20 @@ extension TiebaForumViewController {
       // 避免 JXPagingView 首次 reloadData 先建 0 号板块、再切默认板块发两次请求。
       self.currentTab = self.defaultBoardIndex()
       self.boardsBar.setSelected(self.currentTab, animated: false)
+      let tab = self.currentTab
+      // 安装分页器时可能同步回调 listDidAppear。
+      self.loadingBoards.insert(tab)
       self.installPaging()
-      self.loadBoardIfNeeded(self.currentTab)
+      self.loadingBoards.remove(tab)
+      guard self.currentTab == tab else { return }
+      if let initial, !initial.threads.isEmpty,
+         self.boards[tab].endpoint == .frsPage(sortType: -1, isGood: false) {
+        self.apply(initial, tab: tab, page: 1, timeType: "last")
+      } else if initial == nil {
+        self.setBoardStatus(tab, "加载失败，点击重试")
+      } else {
+        self.loadBoardIfNeeded(tab)
+      }
     }
   }
 

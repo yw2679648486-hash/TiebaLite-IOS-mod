@@ -425,6 +425,7 @@ enum TiebaForumAPI {
     clientVersion: String = clientVersion,
     coalescingKey: String? = nil,
     allowRetry: Bool = true,
+    readTimeout: Double = 15,
     makeRequest: (Tieba_CommonRequest) -> R
   ) async throws -> Data {
     let snapshot = TiebaBackgroundSnapshot.shared
@@ -470,7 +471,7 @@ enum TiebaForumAPI {
           protoData: protoData,
           skipSign: true,
           requestId: "native-forum-\(UUID().uuidString)",
-          timeout: 15
+          timeout: readTimeout
         )
       } catch {
         attempt += 1

@@ -18,6 +18,7 @@ import UIKit
 final class TiebaForumBoardListView: UIView, JXPagingViewListViewDelegate {
   /// 板块下标（与 `TiebaForumViewController.currentTab` 同一口径）。
   let boardIndex: Int
+  let status = UIButton(type: .system)
 
   /// 复用既有列表视图：行渲染/页键/页头/下拉刷新都在里面。
   let content: TiebaKindListContentView
@@ -43,6 +44,14 @@ final class TiebaForumBoardListView: UIView, JXPagingViewListViewDelegate {
     super.init(frame: .zero)
     content.translatesAutoresizingMaskIntoConstraints = false
     addSubview(content)
+    status.isHidden = true
+    status.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(status)
+    NSLayoutConstraint.activate([
+      status.centerXAnchor.constraint(equalTo: centerXAnchor),
+      status.topAnchor.constraint(equalTo: topAnchor, constant: 48),
+      status.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+    ])
     NSLayoutConstraint.activate([
       content.leadingAnchor.constraint(equalTo: leadingAnchor),
       content.trailingAnchor.constraint(equalTo: trailingAnchor),

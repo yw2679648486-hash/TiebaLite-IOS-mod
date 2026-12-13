@@ -29,6 +29,7 @@ struct TiebaForumClassify: Sendable {
 
 struct TiebaForumFeedPage: Sendable {
   /// 纯强类型帖子列表（含置顶帖；广告帖已由直解剔除；零 [String: Any]）。
+  var boards: [TiebaForumBoard]? = nil
   var threads: [TiebaTypedFeedItem] = []
   var hasMore = false
   /// 仅 page == 1 且有 forum 时非空。
@@ -63,7 +64,8 @@ enum TiebaForumFeedAPI {
     sortType: Int,
     isGood: Bool,
     classifyId: String?,
-    allowCachedSeed: Bool = true
+    allowCachedSeed: Bool = true,
+    reuseFresh: Bool = false
   ) async throws -> TiebaForumFeedPage {
     let scope = cacheScope(
       forumName: forumName,
@@ -72,14 +74,14 @@ enum TiebaForumFeedAPI {
       isGood: isGood,
       classifyId: classifyId
     )
-    // allowCachedSeed=false（fork「关注吧」信息流）：要的是最新帖子，不吃首访缓存。
-    if allowCachedSeed, TiebaPageCache.shared.takeInitialSeed(scope: scope),
+    // 重进吧主页复用缓存；主动刷新绕过缓存，失败再回退。
+    if allowCachedSeed, (reuseFresh || TiebaPageCache.shared.takeInitialSeed(scope: scope)),
        let entry = await TiebaPageCache.shared.load(
          scope: scope,
          maxStale: TiebaPageCacheKind.forum.maxStale
        ),
        TiebaPageCache.isScopeCurrent(scope),
-       let cached = try? await decodePageData(entry.payload, page: page, forumName: forumName) {
+       let cached = try? await decodePageData(entry.payload, page: page, forumName: forumName), !cached.threads.isEmpty {
       if entry.isFresh() == false {
         scheduleRevalidate(
           scope: scope,
@@ -102,7 +104,7 @@ enum TiebaForumFeedAPI {
         classifyId: classifyId
       )
       let result = try await decodePageData(data, page: page, forumName: forumName)
-      if TiebaPageCache.isScopeCurrent(scope) {
+      if !result.threads.isEmpty, TiebaPageCache.isScopeCurrent(scope) {
         TiebaPageCache.shared.storeInBackground(
           scope: scope,
           payload: data,
@@ -117,11 +119,19 @@ enum TiebaForumFeedAPI {
            scope: scope,
            maxStale: TiebaPageCacheKind.forum.maxStale
          ),
-         let cached = try? await decodePageData(entry.payload, page: page, forumName: forumName) {
+         let cached = try? await decodePageData(entry.payload, page: page, forumName: forumName),
+         !cached.threads.isEmpty {
         return cached
       }
       throw error
     }
+  }
+
+  // 小包只供关注吧聚合，不写入普通吧页缓存，避免首屏分页缺帖。
+  static func preview(_ name: String) async throws -> TiebaForumFeedPage {
+    let data = try await fetchRawPageData(
+      forumName: name, page: 1, sortType: 0, isGood: false, classifyId: nil, preview: true)
+    return try await decodePageData(data, page: 1, forumName: name)
   }
 
   private static func cacheScope(
@@ -168,7 +178,8 @@ enum TiebaForumFeedAPI {
         classifyId: classifyId
       ) else { return }
       guard TiebaPageCache.isScopeCurrent(scope),
-            (try? await decodePageData(data, page: page, forumName: forumName)) != nil else { return }
+            let refreshed = try? await decodePageData(data, page: page, forumName: forumName),
+            !refreshed.threads.isEmpty else { return }
       TiebaPageCache.shared.store(
         scope: scope,
         payload: data,
@@ -187,12 +198,13 @@ enum TiebaForumFeedAPI {
     page: Int,
     sortType: Int,
     isGood: Bool,
-    classifyId: String?
+    classifyId: String?,
+    preview: Bool = false
   ) async throws -> Data {
     let encodedKw = urlEncoded(forumName)
     // 业务语义合并键：首屏/翻页/SWR 回源/预热拉同一吧同一页时合并在途，
     // 不受 commonRequest 毫秒时间戳影响（否则 body 哈希必不同、合并率 0）。
-    let coalescingKey = "forumpage|\(encodedKw)|\(page)|\(sortType)|\(isGood ? "good" : "all")|\(classifyId ?? "")"
+    let coalescingKey = (preview ? "forum-preview|" : "forumpage|") + "\(encodedKw)|\(page)|\(sortType)|\(isGood ? "good" : "all")|\(classifyId ?? "")"
     return try await TiebaForumAPI.protoPost(
       path: "/c/f/frs/page",
       cmd: "301001&format=protobuf",
@@ -201,7 +213,9 @@ enum TiebaForumFeedAPI {
       // 响应**不含 thread_list**，列表整屏空白（2026-09-18 逐版本实探，见
       // TiebaForumAPI.forumListClientVersion 的注释）。
       clientVersion: TiebaForumAPI.forumListClientVersion,
-      coalescingKey: coalescingKey
+      coalescingKey: coalescingKey,
+      allowRetry: !preview,
+      readTimeout: preview ? 8 : 15
     ) { common in
       var request = Tieba_FrsPage_FrsPageRequestData()
       request.common = common
@@ -213,8 +227,8 @@ enum TiebaForumFeedAPI {
       // 砍到 45，翻页仍是 90（深度滚动不多发请求）。
       // rnNeed 不动：响应缺 page 字段时 hasMore 的兜底判据是 threads.count >= 20，
       // 把它降到 20 会让"刚好 20 条"的边界误判成没有更多。
-      request.rn = page == 1 ? 45 : 90
-      request.rnNeed = 30
+      request.rn = preview ? 10 : (page == 1 ? 45 : 90)
+      request.rnNeed = preview ? 5 : 30
       request.qType = 2
       request.sortType = Int32(sortType)
       request.stType = "recom_flist"
@@ -252,6 +266,7 @@ enum TiebaForumFeedAPI {
         )
         decoded.page.card = card
       }
+      decoded.page.boards = decoded.boards
       return decoded.page
     }.value
     TiebaPageCache.debugDidDecode(kind: .forum, pageKey: forumName, started: started)

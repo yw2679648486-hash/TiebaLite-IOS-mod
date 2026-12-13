@@ -53,14 +53,10 @@ extension TiebaForumViewController {
 
   // MARK: - 列表事件
 
-  /// 板块子页转发的事件：先把 currentTab 对齐到该子页（横滑落位后事件可能先于
-  /// didAppear 回调到达），再走同一套事件处理，避免两套实现。
+  /// 仅处理已经落位的板块事件。
   func handleListEvent(_ event: TiebaKindListEvent, boardIndex: Int) {
-    if boardIndex != currentTab, boards.indices.contains(boardIndex) {
-      currentTab = boardIndex
-      boardsBar.setSelected(boardIndex, animated: false)
-      updateHeader()
-    }
+    // 预加载的相邻列表也会报告可见范围，只有分页器能改变当前板块。
+    guard boardIndex == currentTab, boards.indices.contains(boardIndex) else { return }
     handleListEvent(event)
   }
 
@@ -74,6 +70,8 @@ extension TiebaForumViewController {
       handleMediaAction(index: index, action: action, url: url, originURL: originURL)
     case .headerAction(let action, let payload):
       handleHeaderAction(action, payload)
+    case .footerTap where buckets[currentTab].isEmpty:
+      load(tab: currentTab, page: 1)
     case .reachEnd, .footerTap:
       loadMore()
     case .visibleRangeChange(let start, let end, _):

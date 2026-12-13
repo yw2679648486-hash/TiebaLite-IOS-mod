@@ -25,20 +25,23 @@ extension TiebaExploreFeedViewController {
         isUserRefresh = false
         list.endRefreshing()
       }
+      let uid = TiebaBackgroundSnapshot.shared.uid
       do {
         let result = try await fetch(page: 1)
+        guard uid == TiebaBackgroundSnapshot.shared.uid else { return }
         pageTag = result.pageTag
         if segment == .followedForums {
           // 「关注吧」刷新只返回新帖/有新回复的帖（同 Android）：新的顶到最前，
           // 旧的留在下面；没有新内容就保持原列表并提示。
-          let freshIds = Set(result.items.map(\.id))
-          let kept = items.filter { freshIds.contains($0.id) == false }
-          items = result.items + kept
-          if result.items.isEmpty, kept.isEmpty == false {
+          let kept = items.filter { result.forums.contains($0.forumName) }
+          items = (result.items + kept).uniqueThreads()
+          if result.failures > 0 {
+            TiebaStatusPill.shared.show(message: "部分吧加载失败，下拉重试", style: .info)
+          } else if result.items.isEmpty, !kept.isEmpty {
             TiebaStatusPill.shared.show(message: "暂无新动态", style: .info)
           }
         } else {
-          items = result.items
+          items = result.items.uniqueThreads()
         }
         hasMore = result.hasMore
         page = 2
@@ -71,6 +74,7 @@ extension TiebaExploreFeedViewController {
     isLoadingMore = true
     list.footerState = .loading
     let generation = loadGeneration
+    let uid = TiebaBackgroundSnapshot.shared.uid
     Task { @MainActor in
       var didFail = false
       defer {
@@ -83,14 +87,20 @@ extension TiebaExploreFeedViewController {
       }
       do {
         let result = try await fetch(page: page)
-        guard generation == loadGeneration else { return }
+        guard uid == TiebaBackgroundSnapshot.shared.uid, generation == loadGeneration else { return }
         page += 1
         pageTag = result.pageTag
         hasMore = result.hasMore
-        items.append(contentsOf: result.items)
+        items = (items + result.items).uniqueThreads()
+        if result.failures > 0 {
+          TiebaStatusPill.shared.show(message: "部分吧加载失败，下拉重试", style: .info)
+        }
+        if segment == .followedForums {
+          TiebaFeedAPI.saveSnapshot(items, segment: segment.rawValue)
+        }
         publishFresh()
       } catch {
-        guard generation == loadGeneration else { return }
+        guard uid == TiebaBackgroundSnapshot.shared.uid, generation == loadGeneration else { return }
         didFail = true
         TiebaStatusPill.shared.show(message: "加载失败", style: .error)
       }
@@ -101,6 +111,8 @@ extension TiebaExploreFeedViewController {
     var items: [TiebaTypedFeedItem] = []
     var hasMore = false
     var pageTag = ""
+    var forums = Set<String>()
+    var failures = 0
   }
 
   func fetch(page: Int) async throws -> FetchResult {
@@ -123,12 +135,9 @@ extension TiebaExploreFeedViewController {
       result.pageTag = page1.pageTag
     case .followedForums:
       guard isLoggedIn else { return result }
-      let feed: TiebaFollowedForumFeed.Page
-      if page == 1 {
-        feed = try await TiebaFollowedForumFeed.shared.refresh()
-      } else {
-        feed = try await TiebaFollowedForumFeed.shared.loadMore()
-      }
+      let feed = try await followedFeed.fetch(refresh: page == 1, previous: items)
+      result.forums = feed.forums
+      result.failures = feed.failures
       result.items = TiebaFeedFilter.visible(feed.items, filterAds: filterAds)
       result.hasMore = feed.hasMore
     }
@@ -142,7 +151,7 @@ extension TiebaExploreFeedViewController {
       snapshot,
       filterAds: TiebaPreferenceSnapshot.bool("filterAdThreads", default: true)
     )
-    return filtered.isEmpty ? nil : filtered
+    return filtered.isEmpty ? nil : filtered.uniqueThreads()
   }
 
   // MARK: - 强类型发布

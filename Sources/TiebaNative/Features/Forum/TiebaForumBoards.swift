@@ -128,7 +128,7 @@ enum TiebaForumBoards {
 
     // tabID == 0 且不是通用板块：服务端没有给专用通道，按标题映射回标准三档语义
     // （frs/page 请求体没有 tab_id 字段，只能靠 sortType/isGood 表达，报告已注明降级）。
-    if tabID == 0 && !isGeneral {
+    if title == "热门" || (tabID == 0 && !isGeneral) {
       let endpoint = standardEndpoint(for: title, sortMenu: tab.sortMenu)
       return TiebaForumBoard(
         id: id,
@@ -197,51 +197,11 @@ enum TiebaForumBoards {
 
 // MARK: - 板块取数（bootstrap + 分页）
 
-/// 首屏 bootstrap 产物：板块表 + 吧名片 + 精品分类（一次 frs/page 请求拿齐）。
-struct TiebaForumBoardBootstrap: Sendable {
-  let boards: [TiebaForumBoard]
-  let card: TiebaForumCard?
-  let classifies: [TiebaForumClassify]
-}
-
 enum TiebaForumBoardAPI {
-  /// 吧页首屏：frs/page 拿 nav_tab_info（+吧名片/分类）。`rn` 压到 1 —— 只要 tab 元数据。
-  static func bootstrap(forumName: String) async throws -> TiebaForumBoardBootstrap {
-    let encodedKw = encodedForumName(forumName)
-    let data = try await TiebaForumAPI.protoPost(
-      path: "/c/f/frs/page",
-      cmd: "301001&format=protobuf",
-      extraHeaders: ["forum_name": encodedKw],
-      clientVersion: TiebaForumAPI.forumListClientVersion,
-      coalescingKey: "forumboards|\(encodedKw)"
-    ) { common in
-      var request = Tieba_FrsPage_FrsPageRequestData()
-      request.common = common
-      request.kw = encodedKw
-      request.pn = 1
-      request.rn = 1
-      request.rnNeed = 1
-      request.qType = 2
-      request.sortType = -1
-      request.stType = "recom_flist"
-      request.withGroup = 1
-      request.loadType = 1
-      request.isGood = 0
-      request.scrW = 1170
-      request.scrH = 2532
-      request.scrDip = 3
-      request.callFrom = 0
-      var wrapper = Tieba_FrsPage_FrsPageRequest()
-      wrapper.data = request
-      return wrapper
-    }
-
-    let decoded = try TiebaForumAPI.decodeFrsPageTyped(data: data, page: 1, forumName: forumName)
-    return TiebaForumBoardBootstrap(
-      boards: decoded.boards ?? TiebaForumBoards.fallback,
-      card: decoded.page.card,
-      classifies: decoded.page.classifies
-    )
+  // 热门与默认列表使用相同的首屏请求和账号缓存，避免再串行请求一次栏目。
+  static func bootstrap(forumName: String) async throws -> TiebaForumFeedPage {
+    try await TiebaForumFeedAPI.page(
+      forumName: forumName, page: 1, sortType: -1, isGood: false, classifyId: nil, reuseFresh: true)
   }
 
   /// 单板块分页请求。标准档复用 `TiebaForumFeedAPI.page`（含 SWR 缓存）；
@@ -259,7 +219,8 @@ enum TiebaForumBoardAPI {
         page: page,
         sortType: Int(sortType),
         isGood: isGood,
-        classifyId: nil
+        classifyId: nil,
+        allowCachedSeed: page != 1
       )
     case .generalTab(let tabID, let tabType, let isGeneralTab, let tabName, let sortType):
       return try await generalTabPage(

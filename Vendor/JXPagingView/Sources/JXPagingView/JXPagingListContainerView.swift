@@ -485,8 +485,10 @@ extension JXPagingListContainerView: UICollectionViewDataSource, UICollectionVie
             return
         }
         let percent = scrollView.contentOffset.x/scrollView.bounds.size.width
-        let maxCount = Int(round(scrollView.contentSize.width/scrollView.bounds.size.width))
-        var leftIndex = Int(floor(Double(percent)))
+        // Layout can temporarily report zero width during a transition.
+        guard scrollView.bounds.width > 0,
+              let maxCount = Int(exactly: (scrollView.contentSize.width / scrollView.bounds.width).rounded()),
+              maxCount > 0, var leftIndex = Int(exactly: percent.rounded(.down)) else { return }
         leftIndex = max(0, min(maxCount - 1, leftIndex))
         let rightIndex = leftIndex + 1;
         if percent < 0 || rightIndex >= maxCount {
@@ -582,8 +584,8 @@ class JXPagingListContainerScrollView: UIScrollView, UIGestureRecognizerDelegate
     var isCategoryNestPagingEnabled = false
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if isCategoryNestPagingEnabled, let panGestureClass = NSClassFromString("UIScrollViewPanGestureRecognizer"), gestureRecognizer.isMember(of: panGestureClass) {
-            let panGesture = gestureRecognizer as! UIPanGestureRecognizer
-            let velocityX = panGesture.velocity(in: panGesture.view!).x
+            guard let panGesture = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocityX = panGesture.velocity(in: panGesture.view).x
             if velocityX > 0 {
                 //当前在第一个页面，且往左滑动，就放弃该手势响应，让外层接收，达到多个PagingView左右切换效果
                 if contentOffset.x == 0 {
@@ -603,8 +605,8 @@ class JXPagingListContainerCollectionView: UICollectionView, UIGestureRecognizer
     var isCategoryNestPagingEnabled = false
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if isCategoryNestPagingEnabled, let panGestureClass = NSClassFromString("UIScrollViewPanGestureRecognizer"), gestureRecognizer.isMember(of: panGestureClass)  {
-            let panGesture = gestureRecognizer as! UIPanGestureRecognizer
-            let velocityX = panGesture.velocity(in: panGesture.view!).x
+            guard let panGesture = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocityX = panGesture.velocity(in: panGesture.view).x
             if velocityX > 0 {
                 //当前在第一个页面，且往左滑动，就放弃该手势响应，让外层接收，达到多个PagingView左右切换效果
                 if contentOffset.x == 0 {
