@@ -112,7 +112,7 @@ extension TiebaSearchViewController {
     }
     currentState = state
     stateView.state = state
-    stateView.isHidden = false
+    stateView.isHidden = !historyView.isHidden
     list.isHidden = true
   }
 

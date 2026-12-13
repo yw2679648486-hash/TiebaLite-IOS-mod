@@ -10,6 +10,8 @@ extension TiebaSearchViewController {
   // MARK: - 事件
 
   func handleEvent(_ event: TiebaKindListEvent) {
+    // 换词或切分类时，旧快照的滚动和点击事件仍可能在下一帧到达。
+    guard !list.isHidden, historyView.isHidden else { return }
     switch event {
     case .rowTap(let index, let region, let actionIndex):
       handleRowTap(index: index, region: region, actionIndex: actionIndex)
@@ -20,9 +22,9 @@ extension TiebaSearchViewController {
     case .reachEnd, .footerTap:
       loadMore()
     case .visibleRangeChange(let start, let end, let count):
-      if activeTab == .thread {
+      if activeTab == .thread, count == threadHits.count, threadHits.indices.contains(start), end >= start {
         // 滚动停稳后预热可见的前两条帖子（issue #16 第 4 点：进帖更快）。
-        let ids = (start..<min(end, threadHits.count)).map { threadHits[$0].id }
+        let ids = threadHits[start...min(end, threadHits.count - 1)].prefix(2).map(\.id)
         TiebaThreadWarmup.schedule(ids)
         // 距页尾 ≤4 行时预取下一页，用户滚到底时直接发布（issue #16 第 4 点）。
         prefetchNextPageIfNeeded(visibleEnd: end, total: count)
@@ -145,9 +147,10 @@ extension TiebaSearchViewController {
           forumId: forumId
         )
         TiebaSceneHaptics.fire("action-success")
+        guard activeTab == .thread, threadHits.indices.contains(index), threadHits[index].id == hit.id else { return }
         // 先折叠再删（旧实现的折叠 id + 360ms 兜底）：下面卡片等新快照补位。
         list.collapseRowThen(atIndex: index) { [weak self] in
-          guard let self else { return }
+          guard let self, self.activeTab == .thread, self.threadHits.contains(where: { $0.id == hit.id }) else { return }
           threadHits.removeAll { $0.id == hit.id }
           if threadHits.isEmpty {
             showState(.empty(image: "doc.text.magnifyingglass", text: emptyText, retryTitle: "重试"))
@@ -197,7 +200,7 @@ extension TiebaSearchViewController {
         }
         TiebaSceneHaptics.fire("action-fail")
         likeMirror[hit.id] = latest
-        applyLike(index, latest)
+        if activeTab == .thread, let row = threadHits.firstIndex(where: { $0.id == hit.id }) { applyLike(row, latest) }
         TiebaStatusPill.shared.show(message: "点赞失败，请稍后重试", style: .error, in: view)
       }
     }

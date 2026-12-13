@@ -57,6 +57,17 @@ public final class TiebaRowPageDriver {
   /// 上次发布用的量化宽度。宿主拿它记"上一份模型是按多宽测的"（宽度变化即全量重造）。
   public var publishedWidth: CGFloat { lastWidth }
 
+  /// 切换数据源时废弃在途测量和补发闭包。保留宽度与单调页号，下一次发布使用新页键。
+  public func discardPendingPage() {
+    publishSeq += 1
+    pageKey = ""
+    lastTypedIdentities = []
+    lastMakeTypedInputs = nil
+    lastMakeTypedKindRows = nil
+    lastOnLanded = nil
+    lastPrepared = nil
+  }
+
   /// 进程内实例域：页键命名空间原先只由宿主的 keyPrefix 决定，而多个宿主用的是
   /// **常量前缀**（forum-search / history / …）—— 两个存活实例（吧 A 搜索 → 点帖 →
   /// 帖内跳吧 B → 吧 B 搜索）pageSeq 追平即同键：后发布者覆写共享页记录与度量页索引，

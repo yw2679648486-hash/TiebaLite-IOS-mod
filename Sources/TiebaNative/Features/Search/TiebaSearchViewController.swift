@@ -64,6 +64,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   var hasMore = false
   var isLoading = false
   var requestSeq = 0
+  var searchTask: Task<Void, Never>?
   /// 转场期间拿到的行宽（转场结束才交给驱动，见 viewDidLayoutSubviews / viewDidAppear）。
   private var pendingWidth: CGFloat = 0
   var suggestions: [String] = []

@@ -168,7 +168,7 @@ extension TiebaKindListContentView: UICollectionViewDelegate {
   /// `didScroll`，下游（吸合/上拉加载/埋点）会把它当成用户滚动。
   private func restoreScrollAnchor(_ anchor: (index: Int, minY: CGFloat)) {
     guard collectionView.window != nil else { return }
-    guard anchor.index < collectionView.numberOfItems(inSection: 0) else { return }
+    guard anchor.index >= 0, anchor.index < currentItemCount else { return }
     guard
       let attributes = collectionView.collectionViewLayout.layoutAttributesForItem(
         at: IndexPath(item: anchor.index, section: 0)
@@ -390,7 +390,7 @@ extension TiebaKindListContentView: UICollectionViewDelegate {
   }
 
   /// 行数与数据源同源（`numberOfItems` 在无 section 时会抛，先判段数）。
-  private var currentItemCount: Int {
+  var currentItemCount: Int {
     collectionView.numberOfSections > 0 ? collectionView.numberOfItems(inSection: 0) : 0
   }
 

@@ -85,11 +85,14 @@ extension TiebaSearchViewController {
   func handleScopeChange(_ index: Int) {
     guard let next = Tab(rawValue: index), next != activeTab else { return }
     TiebaSceneHaptics.fire("segment")
+    if queryField.markedTextRange != nil {
+      scopeControl.selectedSegmentIndex = activeTab.rawValue
+      return
+    }
     activeTab = next
     let input = (queryField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     if queryField.isFirstResponder {
-      guard queryField.markedTextRange == nil, !input.isEmpty else { return }
-      if input != keyword {
+      if !input.isEmpty, input != keyword {
         commit(input)
         return
       }
@@ -106,13 +109,21 @@ extension TiebaSearchViewController {
 
   /// 切回已搜 tab：立即上该 tab 自己的桶（空桶 = 空态，有行 = 列表）。
   private func showCurrentTabContent() {
+    searchTask?.cancel()
+    searchTask = nil
+    requestSeq += 1
+    isLoading = false
+    isUserRefresh = false
+    list.isHidden = true
+    driver.discardPendingPage()
+    list.endRefreshing()
     if currentCount == 0 {
       showState(.empty(image: "doc.text.magnifyingglass", text: emptyText, retryTitle: "重试"))
       return
     }
     list.footerState = activeTab == .thread && hasMore ? .more : .none
     // 行测量 + 设页完成后才显示（reveal）：否则上一 tab 的旧结果会多停一帧。
-    stateView.isHidden = true
+    showState(.loading)
     publish(fresh: true, reveal: true)
   }
 
@@ -133,6 +144,7 @@ extension TiebaSearchViewController {
       if !isLoading && currentCount == 0 { runSearch(reset: true) }
       return
     }
+    hasMore = false
     keyword = trimmed
     hasSearched = true
     // 响应成功后才标记该分类已搜，避免快速切换后把取消的请求当成空结果。
@@ -146,7 +158,7 @@ extension TiebaSearchViewController {
     if let tiebaUid = Self.numericTiebaUid(in: trimmed) {
       startUIDMatch(tiebaUid: tiebaUid)
     }
-    updateChrome()
+    historyView.isHidden = true
     runSearch(reset: true)
   }
 
@@ -242,7 +254,8 @@ extension TiebaSearchViewController {
     guard !keyword.isEmpty else { return }
     // 下一页页码只在成功后提交：失败不回退就会跳过一页（page 保持原值可重试）。
     let requestPage = reset ? 1 : page + 1
-    if reset {
+    if reset, activeTab == .thread {
+      hasMore = false
       page = 1
       prefetched = nil
       prefetchingPage = 0
@@ -250,28 +263,37 @@ extension TiebaSearchViewController {
     requestSeq += 1
     let seq = requestSeq
     let target = activeTab
+    let word = keyword
+    let sort = order
+    searchTask?.cancel()
     isLoading = true
     if reset {
+      list.isHidden = true
+      driver.discardPendingPage()
+      searchedTabs.remove(target)
       // 只清当前桶：切 tab / 换排序重搜时其它桶的已有结果保留（与旧实现同）。
       switch target {
       case .thread: threadHits = []
       case .forum: forumHits = []
       case .user: userHits = []
       }
-      expandedIds = []
-      publish(fresh: true)
+      if target == .thread { expandedIds = [] }
       // 桶已清空 → 立即加载态（不再沿用上一 tab 留在屏上的列表页）。
       showState(.loading)
     }
-    Task { @MainActor in
+    searchTask = Task { @MainActor [weak self] in
+      guard let self, seq == self.requestSeq, !Task.isCancelled else { return }
       defer {
-        if seq == requestSeq { isLoading = false }
+        if seq == requestSeq {
+          isLoading = false
+          searchTask = nil
+        }
       }
       do {
         switch target {
         case .thread:
-          let result = try await TiebaSearchAPI.threads(keyword: keyword, page: requestPage, order: order)
-          guard seq == requestSeq else { return }
+          let result = try await TiebaSearchAPI.threads(keyword: word, page: requestPage, order: sort)
+          guard seq == requestSeq, target == activeTab, !Task.isCancelled else { return }
           if reset {
             threadHits = dedupedThreads(visibleThreadHits(result.hits), excluding: [])
           } else {
@@ -287,12 +309,12 @@ extension TiebaSearchViewController {
         // 一起抹掉——切回贴 tab 后页脚变 .none、loadMore 直接被拒（走查 D10-2）。
         // 两桶的页脚本来就由 target == .thread 判定压成 .none，不需要它参与。
         case .forum:
-          let hits = try await TiebaSearchAPI.forums(keyword: keyword)
-          guard seq == requestSeq else { return }
+          let hits = try await TiebaSearchAPI.forums(keyword: word)
+          guard seq == requestSeq, target == activeTab, !Task.isCancelled else { return }
           forumHits = dedupedForums(hits)
         case .user:
-          let hits = try await TiebaSearchAPI.users(keyword: keyword)
-          guard seq == requestSeq else { return }
+          let hits = try await TiebaSearchAPI.users(keyword: word)
+          guard seq == requestSeq, target == activeTab, !Task.isCancelled else { return }
           var users = dedupedUsers(hits)
           // F-F：uid 精确命中优先占位（同 uid 的模糊结果去掉，避免一行重复两次）。
           if let match = uidMatch, uidMatchKeyword == keyword {
@@ -314,7 +336,7 @@ extension TiebaSearchViewController {
           if reset, isUserRefresh { TiebaSceneHaptics.fire("toggle") }
         }
       } catch {
-        guard seq == requestSeq else { return }
+        guard seq == requestSeq, target == activeTab, !Task.isCancelled else { return }
         if target == activeTab, currentCount == 0 {
           showState(.error(message: error.localizedDescription))
         } else if target == activeTab {
@@ -353,7 +375,8 @@ extension TiebaSearchViewController {
     {
       prefetched = nil
       // 预取页在"预取之后才拉黑"的情况下可能带旧行：落地时同样过一遍屏蔽表。
-      threadHits.append(contentsOf: visibleThreadHits(ready.hits))
+      let extra = dedupedThreads(visibleThreadHits(ready.hits), excluding: Set(threadHits.map(\.id)))
+      threadHits.append(contentsOf: extra)
       page = ready.page
       hasMore = ready.hasMore
       list.footerState = ready.hasMore ? .more : .none
@@ -441,7 +464,13 @@ extension TiebaSearchViewController {
   func publish(fresh: Bool, reveal: Bool = false) {
     var onLanded: (@MainActor () -> Void)?
     if reveal {
-      onLanded = { [weak self] in self?.showList() }
+      let tab = activeTab
+      let word = keyword
+      onLanded = { [weak self] in
+        guard let self, tab == self.activeTab, word == self.keyword, self.currentCount > 0 else { return }
+        currentState = nil
+        if !queryField.isFirstResponder { showList() }
+      }
     }
     driver.publishTypedRows(
       fresh: fresh,

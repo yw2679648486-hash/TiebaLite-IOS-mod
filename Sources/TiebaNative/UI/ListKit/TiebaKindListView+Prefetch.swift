@@ -181,7 +181,7 @@ extension TiebaKindListContentView: UICollectionViewDataSourcePrefetching {
 
   /// 前方窗口内的行下标，按「离视口由近到远」排序（预算有限时先烘最近的那几行）。
   private func aheadIndexPaths(_ scrollView: UIScrollView) -> [IndexPath]? {
-    guard collectionView.numberOfItems(inSection: 0) > 0 else { return nil }
+    guard currentItemCount > 0 else { return nil }
     let offsetY = scrollView.contentOffset.y
     let viewportHeight = scrollView.bounds.height
     guard viewportHeight > 0 else { return nil }
@@ -393,7 +393,7 @@ extension TiebaKindListContentView: UICollectionViewDataSourcePrefetching {
             // 卡片档 = 与外卡面同心）。旧值 grid=TiebaPostRowLayout.imageRadius、strip=0
             // 都与展示侧不同 ⇒ 处理器不同 ⇒ 缓存键不同 ⇒ 这一趟预取白做。
             let cellRadius = TiebaFeedRowLayout.cardMediaCornerRadius
-            for index in stripPrefetchRange(row) {
+            for index in stripPrefetchRange(row) where row.media.indices.contains(index) {
               let media = row.media[index]
               appendDisplay(
                 media.url,
