@@ -11,6 +11,18 @@ import UIKit
 final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   var contentSizeRegistration: UITraitChangeRegistration?
   var screenTitle: String? { nil }
+  var screenTitleView: UIView? { compactForumTitle }
+  lazy var compactForumTitle: UILabel = {
+    let title = UILabel()
+    title.text = forumName + "吧"
+    title.textAlignment = .center
+    title.font = .preferredFont(forTextStyle: .headline)
+    title.adjustsFontForContentSizeCategory = true
+    title.lineBreakMode = .byTruncatingTail
+    title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    title.alpha = 0
+    return title
+  }()
   var screenRightBarItems: [UIBarButtonItem]? { barItems() }
 
   let forumName: String
@@ -52,6 +64,8 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
   let boardsBar = TiebaForumBoardsBarView(frame: .zero)
   /// 吧头（JXPagingView 的 tableHeaderView）：动态模式下只留吧名片，三行交给吸顶栏。
   var pagingHeader: TiebaForumHeaderView?
+  let pagingHeaderHost = UIView()
+  var pagingHeaderTop: NSLayoutConstraint?
   var pagingBuilt = false
   var lastPagingHeaderHeight = 0
   var boardLists: [Int: TiebaForumBoardListView] = [:]
@@ -213,6 +227,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
       if lastPagingHeaderHeight != height {
         lastPagingHeaderHeight = height
         pagingView.resizeTableHeaderViewHeight(animatable: false, duration: 0)
+        self.pagingView(pagingView, mainTableViewDidScroll: pagingView.mainTableView)
       }
     }
     if let stateHeader, columnWidth > 0 {

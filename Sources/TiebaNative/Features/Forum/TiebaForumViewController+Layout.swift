@@ -180,7 +180,18 @@ extension TiebaForumViewController {
 
   func applyInsets() {
     guard pagingBuilt else { return }
-    // 安全区由分页器的顶部约束负责。JXPagingView 会在滚动过程中重置主表 inset。
+    // 头部占位和吸顶位置必须一致，二者相减后恰好是名片可滚动的高度。
+    let top = Int(ceil(view.safeAreaInsets.top))
+    if let constraint = pagingHeaderTop, constraint.constant != CGFloat(top) {
+      constraint.constant = CGFloat(top)
+    }
+    if pagingView.pinSectionHeaderVerticalOffset != top {
+      pagingView.pinSectionHeaderVerticalOffset = top
+      lastPagingHeaderHeight = -1
+      if pagingView.mainTableView.window != nil, !pagingView.validListDict.isEmpty {
+        pagingView.mainTableView.reloadData()
+      }
+    }
     for board in boardLists.values {
       board.content.contentInsetTop = 0
       board.content.contentInsetBottom = view.safeAreaInsets.bottom + 20

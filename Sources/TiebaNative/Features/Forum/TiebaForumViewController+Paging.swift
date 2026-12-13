@@ -116,7 +116,7 @@ extension TiebaForumViewController {
     NSLayoutConstraint.activate([
       pagingView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       pagingView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      pagingView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+      pagingView.topAnchor.constraint(equalTo: view.topAnchor),
       pagingView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
     pagingView.mainTableView.backgroundColor = TiebaListAppearance.pageBackground
@@ -132,8 +132,20 @@ extension TiebaForumViewController {
     }
     header.applyPalette(currentPalette)
     pagingHeader = header
+    // 首屏间距属于可滚动的名片，主表延伸至屏幕顶端，交给系统处理导航栏边缘。
+    header.translatesAutoresizingMaskIntoConstraints = false
+    pagingHeaderHost.addSubview(header)
+    let top = header.topAnchor.constraint(equalTo: pagingHeaderHost.topAnchor, constant: ceil(view.safeAreaInsets.top))
+    pagingHeaderTop = top
+    NSLayoutConstraint.activate([
+      top,
+      header.leadingAnchor.constraint(equalTo: pagingHeaderHost.leadingAnchor),
+      header.trailingAnchor.constraint(equalTo: pagingHeaderHost.trailingAnchor),
+      header.bottomAnchor.constraint(equalTo: pagingHeaderHost.bottomAnchor),
+    ])
+    applyInsets()
     let width = max(view.bounds.width, 1)
-    lastPagingHeaderHeight = Int(ceil(header.headerHeight(forWidth: width)))
+    lastPagingHeaderHeight = pagingHeaderHeight(forWidth: width)
     pagingView.defaultSelectedIndex = currentTab
     pagingView.reloadData()
     applyInsets()
@@ -147,7 +159,7 @@ extension TiebaForumViewController {
 
   func pagingHeaderHeight(forWidth width: CGFloat) -> Int {
     guard let pagingHeader else { return 0 }
-    return Int(ceil(pagingHeader.headerHeight(forWidth: width)))
+    return pagingView.pinSectionHeaderVerticalOffset + Int(ceil(pagingHeader.headerHeight(forWidth: width)))
   }
 
   /// 切板块：同步吸顶栏/页头，程序化横滑到目标子页；已加载过的板块保留数据与滚动位置。
@@ -224,7 +236,7 @@ extension TiebaForumViewController: JXPagingViewDelegate {
   }
 
   func tableHeaderView(in pagingView: JXPagingView) -> UIView {
-    pagingHeader ?? UIView()
+    pagingHeader == nil ? UIView() : pagingHeaderHost
   }
 
   func heightForPinSectionHeader(in pagingView: JXPagingView) -> Int {
@@ -247,6 +259,12 @@ extension TiebaForumViewController: JXPagingViewDelegate {
   }
 
   func pagingView(_ pagingView: JXPagingView, mainTableViewDidScroll scrollView: UIScrollView) {
-    // 页头收拢后主表停在 maxContentOffsetY，FAB 显隐/触顶回弹统一由子列表滚动驱动。
+    guard let header = pagingHeader, header.bounds.height > 0 else { return }
+    // 顶栏标题与名片交替出现。使用实际滚动距离，反向拖动时同步复原。
+    let offset = max(0, scrollView.contentOffset.y)
+    let progress = min(1, offset / header.bounds.height)
+    compactForumTitle.alpha = min(1, max(0, (progress - 0.45) / 0.4))
+    header.alpha = 1 - progress
+    header.isUserInteractionEnabled = header.alpha > 0.2
   }
 }

@@ -21,6 +21,8 @@ final class TiebaForumBoardsBarView: UIView {
   /// 单颗 120Hz 弹簧滑移选中胶囊
   private let activeLens = UIView()
   private var buttons: [UIButton] = []
+  // 记录未应用按压缩放的几何位置，文字、透镜和横向居中共用。
+  private var pillFrames: [CGRect] = []
   private var lastLayoutSize: CGSize = .zero
 
   static let barHeight: CGFloat = 46
@@ -44,6 +46,11 @@ final class TiebaForumBoardsBarView: UIView {
     scrollView.backgroundColor = .clear
     scrollView.showsHorizontalScrollIndicator = false
     scrollView.alwaysBounceHorizontal = true
+    scrollView.alwaysBounceVertical = false
+    scrollView.showsVerticalScrollIndicator = false
+    scrollView.automaticallyAdjustsScrollIndicatorInsets = false
+    scrollView.isDirectionalLockEnabled = true
+    scrollView.scrollsToTop = false
     scrollView.contentInsetAdjustmentBehavior = .never
     glassContainer.addSubview(scrollView)
 
@@ -60,8 +67,8 @@ final class TiebaForumBoardsBarView: UIView {
       glassContainer.bottomAnchor.constraint(equalTo: bottomAnchor),
       scrollView.leadingAnchor.constraint(equalTo: glassContainer.leadingAnchor),
       scrollView.trailingAnchor.constraint(equalTo: glassContainer.trailingAnchor),
-      scrollView.topAnchor.constraint(equalTo: glassContainer.topAnchor),
-      scrollView.bottomAnchor.constraint(equalTo: glassContainer.bottomAnchor),
+      scrollView.centerYAnchor.constraint(equalTo: glassContainer.centerYAnchor),
+      scrollView.heightAnchor.constraint(equalToConstant: Self.barHeight),
     ])
 
     configureGlassEffects()
@@ -186,8 +193,13 @@ final class TiebaForumBoardsBarView: UIView {
   private func rebuildButtons() {
     for button in buttons { button.removeFromSuperview() }
     buttons.removeAll(keepingCapacity: true)
+    pillFrames.removeAll(keepingCapacity: true)
     for (index, title) in titles.enumerated() {
-      let button = UIButton(type: .system)
+      let button = UIButton(type: .custom)
+      button.contentHorizontalAlignment = .center
+      button.contentVerticalAlignment = .center
+      button.titleLabel?.textAlignment = .center
+      button.titleLabel?.numberOfLines = 1
       button.tag = index
       button.setTitle(title, for: .normal)
       button.addTarget(self, action: #selector(handleButtonTap(_:)), for: .touchUpInside)
@@ -222,24 +234,39 @@ final class TiebaForumBoardsBarView: UIView {
       activeLens.isHidden = true
       return
     }
-    let y = (scrollView.bounds.height - Self.pillHeight) / 2
+    // UITableView 复用栏目头时，内层滚动视图的 bounds 可能仍是上一轮高度。
+    let height = Self.barHeight
+    guard height > 0, bounds.width > 0 else { return }
+    let scale = max(traitCollection.displayScale, 1)
+    let midY = (height * scale / 2).rounded() / scale
+    let previous = pillFrames
+    pillFrames.removeAll(keepingCapacity: true)
     var x = Self.horizontalPadding
     let font = Self.measureFont(selected: true)
     for (index, button) in buttons.enumerated() {
       let title = titles[index] as NSString
       let width = ceil(title.size(withAttributes: [.font: font]).width) + 28
-      button.frame = CGRect(x: x, y: max(y, 0), width: width, height: Self.pillHeight)
+      let center = CGPoint(x: x + width / 2, y: midY)
+      button.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+      button.center = center
+      let pill = CGRect(x: x, y: midY - Self.pillHeight / 2, width: width, height: Self.pillHeight)
+      pillFrames.append(pill)
       x += width + Self.itemSpacing
     }
     let contentWidth = max(x - Self.itemSpacing + Self.horizontalPadding, scrollView.bounds.width)
-    scrollView.contentSize = CGSize(width: contentWidth, height: scrollView.bounds.height)
+    scrollView.contentSize = CGSize(width: contentWidth, height: height)
+    if scrollView.contentOffset.y != 0 { scrollView.contentOffset.y = 0 }
+    if previous != pillFrames || bounds.size != lastLayoutSize {
+      scrollSelectedIntoView(animated: false)
+    }
     activeLens.isHidden = false
     moveLens(to: selectedIndex, animated: animatedLens)
+    if previous != pillFrames { updateShadow() }
   }
 
   private func moveLens(to index: Int, animated: Bool) {
-    guard buttons.indices.contains(index) else { return }
-    let targetFrame = buttons[index].frame
+    guard pillFrames.indices.contains(index) else { return }
+    let targetFrame = pillFrames[index]
     guard targetFrame.width > 0 else { return }
     let apply = {
       self.activeLens.frame = targetFrame
@@ -252,8 +279,8 @@ final class TiebaForumBoardsBarView: UIView {
   }
 
   private func scrollSelectedIntoView(animated: Bool) {
-    guard buttons.indices.contains(selectedIndex), scrollView.bounds.width > 0 else { return }
-    let target = buttons[selectedIndex].frame
+    guard pillFrames.indices.contains(selectedIndex), scrollView.bounds.width > 0 else { return }
+    let target = pillFrames[selectedIndex]
     let centeredX = target.midX - scrollView.bounds.width / 2
     let maxOffset = max(scrollView.contentSize.width - scrollView.bounds.width, 0)
     let clamped = min(max(centeredX, 0), maxOffset)
