@@ -500,6 +500,7 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
   /// 10-14：窗口由 ±1 扩到 ±2（知识库口径「前后各两张」）。原来的 ±1 在**快速连翻**时
   /// 不够：一次翻两页（双指/连点）就会撞上没预取的页，出现"白一帧再出图"。
   /// ±2 的代价是同时在途的降采样请求从 2 条涨到 4 条，仍在 Nuke 的并发上限内。
+  private var previousPrefetchIndex = 0
   private func prefetchNeighbors(of index: Int) {
     guard let browser, items.count > 1 else {
       prefetcher.stopPrefetching()
@@ -507,7 +508,12 @@ final class TiebaPhotoBrowserSession: NSObject, @preconcurrency JXPhotoBrowserDe
     }
     let pixelSize = downsamplingPixelSize(for: browser)
     var indexes = Set<Int>()
-    for offset in [-2, -1, 1, 2] {
+    let budget = TiebaPowerBudget.current
+    guard !budget.hot, !budget.constrained else { prefetcher.stopPrefetching(); return }
+    let direction = index < previousPrefetchIndex ? -1 : 1
+    previousPrefetchIndex = index
+    let offsets = budget.fast ? [-2, -1, 1, 2] : (budget.saving ? [direction] : [-1, 1])
+    for offset in offsets {
       let neighbor = (index + offset + items.count) % items.count
       indexes.insert(neighbor)
     }

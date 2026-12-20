@@ -55,7 +55,12 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
   weak var observedListScrollView: UIScrollView?
 
   /// 强类型信息流条目（零 [String: Any] 字典装箱），index 与列表行一一对应。
-  var items: [TiebaTypedFeedItem] = []
+  var positions = [String: Int]()
+  var editingTail = false
+  var filterStamp = ""
+  var items: [TiebaTypedFeedItem] = [] {
+    didSet { if !editingTail { positions.removeAll(keepingCapacity: true) } }
+  }
   var expandedIds: Set<String> = []
   var likeMirror: [String: Bool] = [:]
   var pageTag = ""

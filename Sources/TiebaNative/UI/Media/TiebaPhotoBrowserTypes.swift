@@ -184,7 +184,7 @@ enum TiebaPhotoBrowserImageLoader {
       // 路径上恒 false），所以这里按 url 重建、丢掉展示档处理器 —— 带 Resize 会把多帧压成首帧。
       let gifRequest = ImageRequest(url: request.url)
       let response = try await TiebaNuke.pipeline.imageTask(with: gifRequest).response
-      if !response.isPreview {
+      if !response.isPreview, let bytes = response.container.data, bytes.starts(with: [0x47, 0x49, 0x46, 0x38]) {
         return response.container
       }
       let (data, _) = try await TiebaNuke.pipeline.data(for: gifRequest)
@@ -216,7 +216,7 @@ enum TiebaPhotoBrowserImageLoader {
       return [display, item.originUrl.map(TiebaNuke.secureURL)]
     }
     let origin = item.originUrl.map(TiebaNuke.secureURL)
-    return [TiebaNuke.secureURL(animated), origin == display ? nil : origin]
+    return [TiebaNuke.secureURL(animated), origin, display]
   }
 
   /// 展示请求（预取与加载必须同形态：同 URL + 同处理器，否则内存缓存键不同）。

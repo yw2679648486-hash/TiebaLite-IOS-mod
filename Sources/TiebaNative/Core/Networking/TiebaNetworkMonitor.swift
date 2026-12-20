@@ -88,3 +88,37 @@ final class TiebaNetworkMonitor: @unchecked Sendable {
     return min(timeout, max(maximum, 1))
   }
 }
+
+// 只约束推测性工作。手动打开帖子、动图和回复始终优先。
+struct TiebaPowerBudget: Sendable {
+  let fast: Bool
+  let saving: Bool
+  let hot: Bool
+  let constrained: Bool
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var recoverAt: TimeInterval = 0
+
+  static var current: Self {
+    let process = ProcessInfo.processInfo
+    let now = process.systemUptime
+    let thermal = process.thermalState
+    let hot = lock.withLock {
+      if thermal == .serious || thermal == .critical { recoverAt = now + 45 }
+      return now < recoverAt
+    }
+    let mode = TiebaPreferenceSnapshot.string("powerMode") ?? "balanced"
+    let path = TiebaNetworkMonitor.shared.snapshot()
+    let saving = hot || mode == "saving" || process.isLowPowerModeEnabled || thermal == .fair
+    return Self(fast: !saving && mode == "fast" && !path.isConstrained,
+                saving: saving, hot: hot, constrained: path.isConstrained || !path.isConnected)
+  }
+
+  var images: Int { hot || constrained ? 0 : saving ? 3 : fast ? 32 : 10 }
+  var bitmaps: Int { hot ? 0 : saving ? 2 : fast ? 16 : 6 }
+  var details: Int {
+    if saving || constrained { return 0 }
+    let path = TiebaNetworkMonitor.shared.snapshot()
+    if fast { return 2 }
+    return !path.isExpensive && (path.interface == .wifi || path.interface == .wiredEthernet) ? 1 : 0
+  }
+}

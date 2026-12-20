@@ -31,9 +31,11 @@ extension TiebaGIFPlayer {
         /// 调用方已经解码好的首帧（查看器的 `container.image`）。传它就**不必再解一遍第 0 帧**
         /// —— 大 GIF 的首帧解码+重采样实测 4~45ms（42-*），全是白做。
         firstFrame: UIImage? = nil,
-        identity: String? = nil
+        identity: String? = nil,
+        viewer: Bool = false
     ) -> Bool {
         self.recycle()
+        self.viewerPlayback = viewer
 
         // 有效性判定只花一次 memcmp：GIF 的头 4 字节是 "GIF8"。
         // 为什么不在这里 CGImageSourceCreateWithData + GetCount 判（改动前的写法）：
@@ -109,11 +111,16 @@ extension TiebaGIFPlayer {
 
     /// 共享 display link：回调参数是"这一拍的实际时长"（秒），正好喂给累加器。
     /// 用 60fps 请求：GIF 常见 15~24fps，低于 60 的刷新率会让短时延帧（20~33ms）被量化到 33ms 以上。
+    private var shouldPausePlayback: Bool {
+        let gate = TiebaGIFPauseGate.shared
+        return viewerPlayback ? gate.contains(.memoryPressure) : gate.isPaused
+    }
+
     func startLink() {
         guard self.link == nil else { return }
         // 全局硬暂停期间不起表：否则刚装上就被 tick 第一行摘掉，白转一拍（且每次都得重排解码）。
-        guard !TiebaGIFPauseGate.shared.isPaused else { return }
-        self.link = TiebaSharedDisplayLinkDriver.shared.add(framesPerSecond: .fps(60)) { [weak self] duration in
+        guard !shouldPausePlayback else { return }
+        self.link = TiebaSharedDisplayLinkDriver.shared.add(framesPerSecond: .fps(TiebaPowerBudget.current.saving ? 30 : 60)) { [weak self] duration in
             self?.tick(duration: Double(duration))
         }
     }
@@ -126,7 +133,7 @@ extension TiebaGIFPlayer {
     ///   · 离屏（.offscreen）→ 表始终不停，复位在 tick 里（`didPurgeWhileOffscreen = false`），
     ///     因为 tick 是唯一的回屏检测点。两套状态各管一段，互不覆盖。
     func applyPauseState() {
-        if TiebaGIFPauseGate.shared.isPaused {
+        if shouldPausePlayback {
             self.stop()
             return
         }

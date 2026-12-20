@@ -23,6 +23,8 @@ final class TiebaInlineVideoView: UIView {
   /// 首帧就绪观察（AVPlayerItem.status）：海报盖到首帧可显示为止。
   private var statusObservation: NSKeyValueObservation?
   private var autoplay = false
+  private var awaitingLayout = false
+  private var settleAttempts = 0
   private(set) var isPlaying = false
   private var userStarted = false
   private var isVisible = true
@@ -70,6 +72,7 @@ final class TiebaInlineVideoView: UIView {
       return
     }
     self.video = video
+    settleAttempts = 0
     self.autoplay = preferences.videoAutoplay
     mediaKey = "v:\(video.src)"
     posterView.alpha = 1
@@ -102,6 +105,7 @@ final class TiebaInlineVideoView: UIView {
   /// 自动播放必须等滑动停稳：滚动中装配 AVPlayerViewController + 起播解码会抢
   /// 主线程，正是 style/perf 里「内联视频延迟创建」要修的那段掉帧。
   func activateDeferredPlayback() {
+    settleAttempts = 0
     scheduleAutoplayIfNeeded()
   }
 
@@ -109,19 +113,15 @@ final class TiebaInlineVideoView: UIView {
     cancelPendingAutoplay()
     guard autoplay, !userStarted, player == nil,
           TiebaThreadMediaCoordinator.shared.isVisible(key: mediaKey) else { return }
-    // 行还没上屏（预取期 bounds 为零/无 window）：等下一次 runloop 再看，别提前建播放器。
-    guard bounds.width > 1, let window else {
-      let work = DispatchWorkItem { [weak self] in
-        self?.pendingAutoplayWork = nil
-        self?.scheduleAutoplayIfNeeded()
-      }
-      pendingAutoplayWork = work
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: work)
-      return
-    }
+    let budget = TiebaPowerBudget.current
+    guard !budget.saving, !budget.constrained else { return }
+    guard bounds.width > 1, let window else { awaitingLayout = true; return }
+    awaitingLayout = false
     // 惯性滚动中：每 0.2s 探一次「停稳」，停稳那一刻才真正建播放器。
     let center = convert(CGPoint(x: bounds.midX, y: bounds.midY), to: window)
     if TiebaDecelerationGuard.isDeceleratingScrollView(at: center, in: window) {
+      guard settleAttempts < 3 else { return }
+      settleAttempts += 1
       let work = DispatchWorkItem { [weak self] in
         self?.pendingAutoplayWork = nil
         self?.scheduleAutoplayIfNeeded()
@@ -151,9 +151,16 @@ final class TiebaInlineVideoView: UIView {
     isVisible = true
   }
 
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil { cancelPendingAutoplay() }
+    else if autoplay { awaitingLayout = true; setNeedsLayout() }
+  }
+
   override func layoutSubviews() {
     super.layoutSubviews()
     posterView.frame = bounds
+    if awaitingLayout, autoplay, pendingAutoplayWork == nil, player == nil, window != nil { scheduleAutoplayIfNeeded() }
     let side: CGFloat = 44
     playIcon.frame = CGRect(
       x: (bounds.width - side) / 2,

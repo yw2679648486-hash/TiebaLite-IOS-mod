@@ -279,7 +279,8 @@ extension TiebaKindListContentView: UICollectionViewDataSourcePrefetching {
     guard selected.isEmpty == false else { return }
     deferredPrefetchIndexes.subtract(selected)
     let paths = selected.map { IndexPath(item: $0, section: 0) }
-    let requests = Array(prefetchRequests(for: paths).prefix(Self.maxImagePrefetchRequests))
+    let limit = TiebaPowerBudget.current.images
+    let requests = limit == 0 ? [] : Array(prefetchRequests(for: paths).prefix(limit))
     if requests.isEmpty == false {
       prefetcher.startPrefetching(with: requests)
     }
@@ -299,7 +300,8 @@ extension TiebaKindListContentView: UICollectionViewDataSourcePrefetching {
     guard store.totalBytes < store.byteBudget else { return }
     let traits = traitCollection
     let palette = self.palette.base
-    let batchLimit = TiebaFeedScrollGate.shared.isDragging ? 4 : Self.maxBitmapPrewarmRows
+    let batchLimit = min(TiebaPowerBudget.current.bitmaps, TiebaFeedScrollGate.shared.isDragging ? 4 : Self.maxBitmapPrewarmRows)
+    guard batchLimit > 0 else { return }
     var submitted = 0
     for path in indexPaths.prefix(Self.maxBitmapPrewarmRows) {
       if submitted >= batchLimit { break }

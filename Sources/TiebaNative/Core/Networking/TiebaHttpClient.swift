@@ -331,7 +331,7 @@ final class TiebaHttpClient: @unchecked Sendable {
     )
     // API 均为用户可见交互：交给系统 responsiveData 调度提示；真正任务优先级
     // 由下面的 URLSessionDataTask.priority 按当前 Swift Task 优先级设置。
-    request.networkServiceType = .responsiveData
+    request.networkServiceType = Task.currentPriority < .medium ? .background : .responsiveData
 
     do {
       if let key = Self.coalescingKey(

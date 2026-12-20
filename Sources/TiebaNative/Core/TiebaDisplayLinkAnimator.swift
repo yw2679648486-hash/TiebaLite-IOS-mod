@@ -230,7 +230,7 @@ private let isIpad: Bool = {
                     // （.fps(20) 之类）不该被强行拉高；30 只是天花板。
                     // 本驱动是**唯一**的显示链路（TiebaStatusNode 已并入），所以这一处
                     // 覆盖全仓所有逐帧动画，不需要每个调用点各写一遍。
-                    if ProcessInfo.processInfo.isLowPowerModeEnabled {
+                    if TiebaPowerBudget.current.saving {
                         frameRateRange = CAFrameRateRange(minimum: 1.0, maximum: 30.0, preferred: 30.0)
                     }
                     

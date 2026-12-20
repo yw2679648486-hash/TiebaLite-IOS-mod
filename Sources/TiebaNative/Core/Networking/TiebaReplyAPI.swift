@@ -11,7 +11,7 @@
 //  - 楼中楼回复某条子回复：再带 sub_post_id，post_from 不发。
 import Foundation
 
-struct TiebaReplyResult: Sendable, Codable {
+struct TiebaReplyResult: Sendable, Codable, Equatable {
   let threadId: String
   let postId: String
   /// 服务端提示（如经验 +N），可能为空。
@@ -59,7 +59,7 @@ enum TiebaReplyAPI {
       }
     } catch { readFailed = true }
     return .pending(readFailed ? "未能完成联网核对，暂时无法确认回复是否可见。" :
-      "服务器返回了回复编号，但原帖和最近的回复记录里都没有查到。")
+      "贴吧已返回编号，原帖和最近 20 条回复记录均未查到。暂时无法判断是否已发布，请勿重复发送。")
   }
 
   /// Android ClientVersion.TIEBA_V12_POST。

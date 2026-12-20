@@ -84,6 +84,7 @@ final class TiebaGIFPlayer {
     /// 这份 GIF 的帧间隔是否「值得跳帧」。平均间隔 < 0.03s（> 33fps）的 GIF 本身帧率就高，
     /// 跳一半会明显卡顿，所以不跳 —— 知识库里也标注了这一点（30fps 对 0.02s 短帧偏慢）。
     /// 帧表解析回来时结算一次，之后每拍只读这个布尔。
+    var viewerPlayback = false
     var lowPowerFrameSkipEligible = false
     /// 跳帧的奇偶计数。只决定「这一拍要不要上屏」，**不参与**累加器 —— 时间线不变。
     var lowPowerTickParity = 0

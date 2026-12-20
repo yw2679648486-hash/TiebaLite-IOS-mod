@@ -380,6 +380,7 @@ extension TiebaForumViewController {
         // 用捕获时的原态分派（card 是值类型快照，但乐观翻转后读它容易误判方向）。
         if wasLike {
           try await TiebaForumFeedAPI.unlike(forumId: card.forumId, forumName: self.forumName, tbs: tbs)
+          TiebaFollowedForums.membershipChanged()
           self.card?.isLike = false
           self.updateHeader()
           TiebaStatusPill.shared.show(message: "取消关注成功", style: .success)
@@ -389,6 +390,7 @@ extension TiebaForumViewController {
             forumName: self.forumName,
             tbs: tbs
           )
+          TiebaFollowedForums.membershipChanged()
           self.card?.isLike = true
           if let levelId = result.levelId, levelId > 0 { self.card?.levelId = levelId }
           if let levelName = result.levelName, !levelName.isEmpty { self.card?.levelName = levelName }

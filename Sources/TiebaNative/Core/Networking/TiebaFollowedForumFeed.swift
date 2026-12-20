@@ -59,12 +59,7 @@ actor TiebaFollowedForumFeed {
     if refresh || !same {
       let forums = try await TiebaFollowedForums.fetchAll()
       try validate(token, uid)
-      if manual && same {
-        Task {
-          guard uid == TiebaBackgroundSnapshot.shared.uid else { return }
-          _ = try? await TiebaFollowedForums.fetchAll(force: true)
-        }
-      }
+      if manual && same { TiebaFollowedForums.revalidateIfNeeded(uid: uid) }
       names.removeAll()
       queue = []
       let ranked = forums.sorted {
@@ -97,9 +92,11 @@ actor TiebaFollowedForumFeed {
     let byCreation = selected == "new"
     let deadline = ContinuousClock.now.advanced(by: .seconds(10))
     let ads = TiebaPreferenceSnapshot.bool("filterAdThreads", default: true)
-    for _ in 0..<3 {
+    let budget = TiebaPowerBudget.current
+    let rounds = budget.hot ? 1 : budget.saving || budget.constrained ? 2 : 3
+    for _ in 0..<rounds {
       guard !queue.isEmpty, ContinuousClock.now < deadline else { break }
-      let batch = Array(queue.prefix(4))
+      let batch = Array(queue.prefix(budget.saving || budget.constrained ? 2 : 4))
       queue.removeFirst(batch.count)
       var outstanding = Set(batch)
       for await response in Self.responses(batch, sort: byCreation ? 1 : 0, deadline: deadline) {

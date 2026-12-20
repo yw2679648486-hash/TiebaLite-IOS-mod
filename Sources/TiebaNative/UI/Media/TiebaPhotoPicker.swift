@@ -96,6 +96,9 @@ final class TiebaPhotoPickerDelegate: NSObject, PHPickerViewControllerDelegate {
               throw TiebaPhotoPickerError.encodeFailed
             }
             try data.write(to: url, options: [.atomic, .completeFileProtection])
+            if url.lastPathComponent.hasPrefix("reply_") {
+              TiebaReplyPreview.cache(source: source, url: url)
+            }
           }
           continuation.resume()
         } catch {
@@ -169,5 +172,35 @@ enum TiebaPhotoPicker {
   static func outputURL(reply: Bool) -> URL {
     let directory = reply ? draftDirectory : TiebaFileSystem.cacheDirectory
     return directory.appendingPathComponent("\(reply ? "reply" : "portrait")_\(UUID().uuidString).jpg")
+  }
+}
+
+// 选图时复用已有图源，恢复草稿时串行解码，避免九张原图同时进入内存。
+private final class TiebaPreviewCache: @unchecked Sendable {
+  let images = NSCache<NSURL, UIImage>()
+  init() { images.countLimit = 12 }
+}
+enum TiebaReplyPreview {
+  private static let store = TiebaPreviewCache()
+  private static let queue = DispatchQueue(label: "tieba.reply.thumbnails", qos: .userInitiated)
+  static func cache(source: CGImageSource, url: URL) {
+    let opts: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: 192
+    ]
+    if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) {
+      store.images.setObject(UIImage(cgImage: cg), forKey: url as NSURL)
+    }
+  }
+  static func load(_ url: URL, completion: @escaping @MainActor @Sendable (UIImage?) -> Void) {
+    queue.async {
+      if store.images.object(forKey: url as NSURL) == nil,
+         let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
+        cache(source: source, url: url)
+      }
+      DispatchQueue.main.async { completion(store.images.object(forKey: url as NSURL)) }
+    }
   }
 }

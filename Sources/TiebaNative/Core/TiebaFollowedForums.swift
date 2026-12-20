@@ -39,6 +39,32 @@ enum TiebaFollowedForums {
   }
 
   private static let lock = NSLock()
+  private static let writes = DispatchQueue(label: "tieba.followed.persistence", qos: .utility)
+  nonisolated(unsafe) private static var revision = 0
+  nonisolated(unsafe) private static var lastFetch = Date.distantPast
+
+  static func revalidateIfNeeded(uid: String) {
+    let allowed = lock.withLock {
+      owner == uid && inflight == nil && Date().timeIntervalSince(lastFetch) >= memoryTTL
+    }
+    guard allowed, !TiebaPowerBudget.current.saving, !TiebaPowerBudget.current.constrained else { return }
+    Task(priority: .utility) {
+      guard uid == TiebaBackgroundSnapshot.shared.uid else { return }
+      _ = try? await fetchAll(force: true)
+    }
+  }
+
+  static func membershipChanged() {
+    lock.withLock {
+      epoch &+= 1
+      revision &+= 1
+      inflight?.cancel()
+      inflight = nil
+      memory = nil
+      lastFetch = .distantPast
+      try? TiebaKvStore.shared.remove(key: diskKey)
+    }
+  }
   nonisolated(unsafe) private static var owner = ""
   nonisolated(unsafe) private static var epoch = 0
   nonisolated(unsafe) private static var memory: CacheEntry?
@@ -107,8 +133,8 @@ enum TiebaFollowedForums {
           guard token == epoch, uid == TiebaBackgroundSnapshot.shared.uid else { throw CancellationError() }
           let merged = mergeSignedLocked(forums)
           memory = CacheEntry(expiresAt: Date().addingTimeInterval(memoryTTL), forums: merged, day: dayKey())
+          lastFetch = Date()
           writeDiskCache(merged)
-          TiebaBackgroundSnapshot.shared.updateForums(owner: uid, ids: merged.map(\.forumId), names: merged.map(\.forumName))
           return merged
         }
       }
@@ -127,6 +153,8 @@ enum TiebaFollowedForums {
     memory = nil
     sessionSigned.removeAll()
     sessionSignedDay = ""
+    lastFetch = .distantPast
+    revision &+= 1
   }
 
   static func invalidate() {
@@ -205,7 +233,6 @@ enum TiebaFollowedForums {
       let filtered = current.forums.filter { $0.forumId != forumId }
       memory = CacheEntry(expiresAt: current.expiresAt, forums: filtered, day: current.day)
       writeDiskCache(filtered)
-      TiebaBackgroundSnapshot.shared.updateForums(owner: uid, ids: filtered.map(\.forumId), names: filtered.map(\.forumName))
     }
   }
 
@@ -217,7 +244,9 @@ enum TiebaFollowedForums {
     var total = 0
     var pageNo = 1
     while pageNo <= maxPages {
-      let batch = Array(pageNo..<min(pageNo + concurrency, maxPages + 1))
+      try Task.checkCancellation()
+      let width = pageNo == 1 || TiebaPowerBudget.current.saving ? 1 : min(2, concurrency)
+      let batch = Array(pageNo..<min(pageNo + width, maxPages + 1))
       let results = try await withThrowingTaskGroup(of: (Int, [TiebaForumInfo]).self) { group in
         for page in batch {
           group.addTask { (page, try await fetchPage(page)) }
@@ -227,7 +256,7 @@ enum TiebaFollowedForums {
         return collected
       }
       var batchHasMore = false
-      for (page, forums) in results {
+      for (page, forums) in results.sorted(by: { $0.0 < $1.0 }) {
         var kept: [TiebaForumInfo] = []
         for item in forums {
           guard !item.forumId.isEmpty, !seen.contains(item.forumId) else { continue }
@@ -237,10 +266,11 @@ enum TiebaFollowedForums {
           if total >= maxTotal { break }
         }
         pageMap[page] = kept
-        if forums.count >= pageSize { batchHasMore = true }
+        batchHasMore = forums.count >= pageSize && !kept.isEmpty
+        if !batchHasMore { break }
       }
       if !batchHasMore || total >= maxTotal { break }
-      pageNo += concurrency
+      pageNo += width
     }
     var all: [TiebaForumInfo] = []
     for page in 1...maxPages {
@@ -346,12 +376,23 @@ enum TiebaFollowedForums {
   }
 
   private static func writeDiskCache(_ forums: [TiebaForumInfo], expiresAt: Date? = nil) {
+    revision &+= 1
+    let serial = revision
+    let uid = owner
+    let today = dayKey()
+    writes.async {
+      guard lock.withLock({ serial == revision && owner == uid }) else { return }
+      persist(forums, uid: uid, day: today, expiresAt: expiresAt, serial: serial)
+    }
+  }
+
+  private static func persist(_ forums: [TiebaForumInfo], uid: String, day: String, expiresAt: Date?, serial: Int) {
     let payload: [String: Any] = [
       "expiresAt": Int(
         (expiresAt ?? Date().addingTimeInterval(diskTTL)).timeIntervalSince1970 * 1000
       ),
-      "day": dayKey(),
-      "owner": owner,
+      "day": day,
+      "owner": uid,
       "forums": forums.map { forum -> [String: Any] in
         [
           "forumId": forum.forumId,
@@ -370,10 +411,15 @@ enum TiebaFollowedForums {
       let text = String(data: data, encoding: .utf8)
     else { return }
     do {
-      try TiebaKvStore.shared.set(key: diskKey, value: text)
+      try lock.withLock {
+        guard serial == revision, owner == uid else { return }
+        try TiebaKvStore.shared.set(key: diskKey, value: text)
+      }
     } catch {
       // 磁盘缓存写失败不致命（下次刷新重写），但不能无声：留日志。
       TiebaFollowedForums.log("followed forums disk cache write failed: \(error.localizedDescription)")
     }
+    guard lock.withLock({ serial == revision && owner == uid }) else { return }
+    TiebaBackgroundSnapshot.shared.updateForums(owner: uid, ids: forums.map(\.forumId), names: forums.map(\.forumName))
   }
 }

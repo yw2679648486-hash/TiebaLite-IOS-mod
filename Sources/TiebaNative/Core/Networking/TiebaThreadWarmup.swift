@@ -17,6 +17,7 @@
 // 并发：UI 事件驱动，调度状态固定在主 actor；真正发请求的 Task 内部 await 网络。
 
 import Foundation
+import UIKit
 
 @MainActor
 enum TiebaThreadWarmup {
@@ -25,21 +26,33 @@ enum TiebaThreadWarmup {
   private static var pending: [String] = []
   private static var debounce: Task<Void, Never>?
 
-  private static let debounceNanoseconds: UInt64 = 320_000_000
-  private static let maxPerRound = 2
+  private static var recent = [String]()
+  private static var owner = ""
   /// 同时在途的预热请求上限（页缓存回源/用户进帖请求不在这里限）。
   private static let maxConcurrent = 2
   private static let maxRemembered = 200
 
   /// 滚动停稳后调用：ids 按可见顺序（第一条最可能被点）。
   static func schedule(_ ids: [String]) {
+    debounce?.cancel()
+    let uid = TiebaBackgroundSnapshot.shared.uid
+    if uid != owner {
+      owner = uid
+      warmed.removeAll()
+      recent.removeAll()
+      inFlight.removeAll()
+    }
+    let budget = TiebaPowerBudget.current
+    let maxPerRound = budget.details
+    guard maxPerRound > 0 else { return }
+    let debounceNanoseconds: UInt64 = budget.fast ? 320_000_000 : 850_000_000
     let wanted = ids.filter { !$0.isEmpty && !warmed.contains($0) && !inFlight.contains($0) }
     guard !wanted.isEmpty else { return }
     pending = Array(wanted.prefix(maxPerRound))
-    debounce?.cancel()
-    debounce = Task { @MainActor in
+    debounce = Task(priority: .utility) { @MainActor in
       try? await Task.sleep(nanoseconds: debounceNanoseconds)
       guard !Task.isCancelled else { return }
+      guard UIApplication.shared.applicationState == .active, uid == TiebaBackgroundSnapshot.shared.uid, TiebaPowerBudget.current.details > 0 else { return }
       let batch = pending
       pending = []
       let valid = batch.filter { !Task.isCancelled && !warmed.contains($0) && !inFlight.contains($0) }
@@ -63,12 +76,13 @@ enum TiebaThreadWarmup {
         }
       }
 
+      guard uid == owner else { return }
       let cancelled = Task.isCancelled
       for id in valid { inFlight.remove(id) }
       // 取消/超时退出不能把 id 记成「已预热」：这个帖子用户可能马上会点开。
       guard !cancelled else { return }
-      for id in succeeded { warmed.insert(id) }
-      if warmed.count > maxRemembered { warmed.removeAll() }
+      for id in succeeded where warmed.insert(id).inserted { recent.append(id) }
+      while recent.count > maxRemembered { warmed.remove(recent.removeFirst()) }
     }
   }
 
@@ -82,9 +96,7 @@ enum TiebaThreadWarmup {
         postId: nil,
         seeLz: false,
         sort: defaultSort(),
-        // false = 真发一次网络（true 会命中缓存直接返回，等于不预热）。
-        // 成功路径会同步写 L1 内存、后台落盘（见 TiebaThreadAPI.page）。
-        preferCache: false
+        preferCache: true
       )
       guard !Task.isCancelled else { return false }
       return page.thread != nil || page.posts.isEmpty == false

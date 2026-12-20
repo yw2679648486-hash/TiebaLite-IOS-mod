@@ -76,7 +76,7 @@ public nonisolated enum TiebaAnimationFrameRate {
   /// 纯值入口：判据只有"屏幕最大刷新率"一个输入，不碰视图（层动画助手/单测用）。
   @discardableResult
   nonisolated public static func align(_ animation: CAAnimation, maximumFramesPerSecond maxFps: Int) -> Bool {
-    guard maxFps > promotionThreshold else { return false }
+    guard maxFps > promotionThreshold, !TiebaPowerBudget.current.saving else { return false }
     guard !isPureFade(animation) else { return false }
     let framesPerSecond = Float(maxFps)
     // ProMotion 动画不应在播放中掉到 30Hz；80 floor 与上游 CAAnimationUtils 的

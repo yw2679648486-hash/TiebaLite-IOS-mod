@@ -88,6 +88,9 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
   private static let startTabs: [(value: String, label: String)] = [
     ("index", "关注"), ("explore", "动态"), ("notifications", "消息"), ("profile", "我的"),
   ]
+  private static let powerModes: [(value: String, label: String)] = [
+    ("fast", "流畅优先"), ("balanced", "智能均衡"), ("saving", "省电优先"),
+  ]
   private static let feedOrders: [(value: String, label: String)] = [
     ("balanced", "均衡推荐"), ("reply", "最新回复"), ("new", "最新发布"), ("level", "吧等级优先"),
   ]
@@ -114,7 +117,7 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
   private static let preferenceKeys = [
     "homePageShowHistoryForum", "forumListSingle", "startTab", "incognitoMode",
     "useBuiltInBrowser",
-    "navBarDoubleTapToTop", "tabBarMinimizeEnabled", "defaultSortType", "defaultPostSort", "followedFeedOrder",
+    "navBarDoubleTapToTop", "tabBarMinimizeEnabled", "defaultSortType", "defaultPostSort", "followedFeedOrder", "powerMode",
     "hideMedia",
     "imageGridLayout",
     "showBothUsername", "showShortcutInThread", "threadShowForumName", "forumFabFunction",
@@ -170,6 +173,8 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
     setFlag("showLevelBadge", default: true)
     setFlag("showLevelTitle", default: false)
     setFlag("hideBlockedContent", default: false)
+    form.setValue(id: "powerMode", value: TiebaPreferences.string(
+      "powerMode", allowed: Self.powerModes.map(\.value), default: "balanced"))
     form.setValue(id: "followedFeedOrder", value: TiebaPreferences.string(
       "followedFeedOrder", allowed: Self.feedOrders.map(\.value), default: "balanced"))
     setFlag("blockVideo", default: false)
@@ -279,6 +284,15 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
             "startTab", "启动默认页", table: Self.startTabs, value: startTab,
             icon: "square.grid.2x2.fill",
             subtitle: "冷启动后直接落在的底栏页面"),
+        ]
+      ),
+      TiebaFormSection(
+        title: "性能与省电",
+        footer: "智能均衡仅在非计费 Wi-Fi 或有线网络预读帖子。省电时减少图片预取，视频改为点按播放。系统低电量或设备升温时自动降低负载。",
+        rows: [
+          picker("powerMode", "性能模式", table: Self.powerModes,
+            value: TiebaPreferences.string("powerMode", allowed: Self.powerModes.map(\.value), default: "balanced"),
+            icon: "battery.75percent"),
         ]
       ),
       // fork 新增（与 Android 版同名同义）：动态页的分栏开关。

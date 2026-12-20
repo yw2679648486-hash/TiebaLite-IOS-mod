@@ -369,11 +369,12 @@ final class TiebaPhotoBrowserImageCell: JXZoomImageCell {
       into: view,
       targetSize: target,
       contentMode: .scaleAspectFit,
-      frameBufferSize: 8,
+      frameBufferSize: TiebaPowerBudget.current.saving ? 3 : 8,
       // [修复 R3-3] 这一帧刚由 Nuke 解好并上屏（见 apply 里 imageView.image = container.image），
       // 传给播放器当第 0 帧：省掉对同一张 GIF 的第二次首帧解码（大图首帧可达数百毫秒）。
       firstFrame: view.image,
-      identity: identity
+      identity: identity,
+      viewer: true
     )
   }
 

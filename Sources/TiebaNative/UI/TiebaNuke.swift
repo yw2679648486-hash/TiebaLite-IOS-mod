@@ -410,6 +410,9 @@ public enum TiebaNuke {
   /// 因此这份 raw data 可被实际展示复用；若已有同图数据则直接命中/去重，不重复
   /// 下载。缓存键/处理器参数完全不变。
   public static func prefetchFirstImageData(urls: [URL]) {
+    let budget = TiebaPowerBudget.current
+    guard !budget.saving, !budget.constrained else { return }
+    let urls = Array(urls.prefix(budget.fast ? 6 : 2))
     var seen = Set<URL>()
     let unique = urls.filter { seen.insert($0).inserted }.prefix(12)
     guard unique.isEmpty == false else { return }
@@ -653,7 +656,10 @@ public enum TiebaNuke {
     request.networkServiceType = .responsiveData
     request.timeoutInterval = probeTimeout
     request.setValue(referer, forHTTPHeaderField: "Referer")
-    guard let reply = await probeReply(for: request) else { return nil }
+    guard let reply = await probeReply(for: request) else {
+      guard !Task.isCancelled else { return nil }
+      return await sniffGIFMagic(url)
+    }
     let contentType = reply.contentType
     if contentType.contains("image/gif") {
       recordGIFProbe(url, isGIF: true)

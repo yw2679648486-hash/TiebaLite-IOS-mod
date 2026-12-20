@@ -54,7 +54,8 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   /// 同一回复对象的未发送草稿（关掉 sheet 再打开不丢字）。
   private let author = TiebaBackgroundSnapshot.shared.uid
-  private struct Draft: Codable {
+  private var savedDraft: Draft?
+  private struct Draft: Codable, Equatable {
     let text: String
     let images: [String]
     let receipt: TiebaReplyResult?
@@ -71,12 +72,15 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     autosave?.cancel()
     guard !completed, !author.isEmpty else { return }
     if trimmedText.isEmpty && images.isEmpty && receipt == nil {
-      try? FileManager.default.removeItem(at: draftFile)
+      if savedDraft != nil { try? FileManager.default.removeItem(at: draftFile) }
+      savedDraft = nil
       return
     }
     let draft = Draft(text: textView.text ?? "", images: images.map(\.lastPathComponent), receipt: receipt)
     do {
+      guard savedDraft != draft else { return }
       try JSONEncoder().encode(draft).write(to: draftFile, options: [.atomic, .completeFileProtection])
+      savedDraft = draft
     } catch {
       TiebaStatusPill.shared.show(message: "草稿保存失败，请勿关闭编辑器", style: .error)
     }
@@ -149,6 +153,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     NotificationCenter.default.addObserver(self, selector: #selector(saveBeforeBackground),
       name: UIApplication.willResignActiveNotification, object: nil)
     let draft = try? JSONDecoder().decode(Draft.self, from: Data(contentsOf: draftFile))
+    savedDraft = draft
     textView.text = draft?.text ?? ""
     images = (draft?.images ?? []).compactMap { name -> URL? in
       guard name.hasPrefix("reply_"), name.hasSuffix(".jpg"), !name.contains("/") else { return nil }
@@ -362,18 +367,8 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     imageView.backgroundColor = .secondarySystemBackground
     imageView.translatesAutoresizingMaskIntoConstraints = false
     let side: CGFloat = 64
-    Task { @MainActor [weak imageView] in
-      let data = await Task.detached(priority: .userInitiated) { () -> Data? in
-        let options: [CFString: Any] = [
-          kCGImageSourceCreateThumbnailFromImageAlways: true,
-          kCGImageSourceCreateThumbnailWithTransform: true,
-          kCGImageSourceThumbnailMaxPixelSize: 192
-        ]
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        return UIImage(cgImage: cg).jpegData(compressionQuality: 0.88)
-      }.value
-      if let data { imageView?.image = UIImage(data: data) }
+    TiebaReplyPreview.load(url) { [weak imageView] image in
+      imageView?.image = image
     }
     let remove = UIButton(type: .system)
     remove.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
@@ -448,7 +443,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       }
       isSending = false
       updateState()
-      let hint = result.message.isEmpty ? "" : "\n贴吧提示：\(result.message.prefix(120))"
+      let hint = result.message.isEmpty || result.message.contains("发送成功") ? "" : "\n贴吧提示：\(result.message.prefix(120))"
       let alert = UIAlertController(title: "暂未确认回复可见",
         message: "\(reason)\(hint)\n回复编号：\(result.postId)\n草稿已保留。重新核对只会查询，不会再次发送。",
         preferredStyle: .alert)

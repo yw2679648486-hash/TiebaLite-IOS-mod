@@ -245,7 +245,13 @@ func tiebaLoadGifImage(
       let view, !isStale()
     else { return }
     view.image = response.container.image
-    guard let data = response.container.data else { return }
+    let budget = TiebaPowerBudget.current
+    guard !budget.saving, !budget.constrained else { return }
+    var bytes = response.container.data
+    if bytes?.starts(with: [0x47, 0x49, 0x46, 0x38]) != true {
+      if let raw = try? await TiebaNuke.pipeline.data(for: request) { bytes = raw.0 }
+    }
+    guard let data = bytes, tiebaGifLoads[key]?.token == token, !isStale() else { return }
     // 首帧静态底已经赋值（上面一行），把它**当第 0 帧交给播放器**：否则播放器会为了
     // 第 0 帧再解一遍（实测 83 帧 / 2.83MB 的真实 GIF：首帧解码+重采样 4~45ms，白做），
     // 而那笔开销原来正好落在主线程上。查看器那条路径早就是这么做的（R3-3）。
