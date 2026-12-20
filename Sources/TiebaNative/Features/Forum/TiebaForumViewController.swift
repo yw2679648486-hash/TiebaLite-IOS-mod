@@ -160,7 +160,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     // 这个闭包本身就在主 actor 隔离域里（非 Sendable 闭包继承外层隔离），广播又是
     // queue: .main 投递，不需要 assumeIsolated 断言。
     preferenceObservation = TiebaPreferenceChange.observe(keys: [
-      "hideMedia", "showIpLocation", "imageGridLayout",
+      "hideMedia", "showIpLocation", "imageGridLayout", "blockVideo",
       TiebaTypography.bodySizeKey, TiebaTypography.uiSizeKey,
     ]) { [weak self] in
       guard let self else { return }
@@ -219,6 +219,7 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
     // 偏好可能在本屏离开期间被改（设置页）：每次出现现读。
     applyPreferences()
     applyInsets()
+    if pagingBuilt, let rowCache, rowCache.version != rowVersionString() { publish(fresh: true) }
   }
 
   override func viewDidAppear(_ animated: Bool) {

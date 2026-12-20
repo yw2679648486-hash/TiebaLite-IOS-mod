@@ -108,11 +108,11 @@ final class TiebaPhotoPickerDelegate: NSObject, PHPickerViewControllerDelegate {
 
 @MainActor
 enum TiebaPhotoPicker {
-  /// 展示中的 delegate（强持有，见 TiebaPhotoPickerDelegate 注释）。
+  /// 展示中的 delegate 由此处强持有。
   /// 改前症状：本枚举用「模拟主线程契约」——静态状态挂 nonisolated(unsafe)、两条早退路径包
   /// MainActor.assumeIsolated，而真正触碰 UIKit 的 host.present 反而没有保护（一半陷阱一半裸奔）。
   /// 改后行为：整个枚举 @MainActor 收口 —— 静态状态天然隔离、present 只能在主线程调用；
-  /// 唯一 nonisolated 的是 outputURL()（解码回调在任意队列，纯路径拼接不碰 UI 状态）。
+  /// 输出路径由主线程分配，文件转换在资源回调中进行。
   private static var activeDelegate: TiebaPhotoPickerDelegate?
 
   /// 展示单图选择器。completion 在主线程回调；取消回空串。

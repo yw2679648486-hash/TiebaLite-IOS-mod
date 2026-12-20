@@ -83,6 +83,7 @@ class TiebaPostListPageController: UIViewController {
   /// 网格会改多图块的几何（横滑带 ↔ 六宫格，行高完全不同），而模型复用判据只比
   /// 内容指纹与宽度，看不见它 —— 不自己记一份，从设置页开了开关回来整页还是横排。
   private var publishedImageGrid: Bool?
+  private var publishedFilters: String?
 
   // MARK: - 子类差异（覆写）
 
@@ -125,9 +126,14 @@ class TiebaPostListPageController: UIViewController {
     let imageGrid = TiebaPreferenceSnapshot.bool("imageGridLayout", default: false)
     let gridChanged = publishedImageGrid != nil && publishedImageGrid != imageGrid
     publishedImageGrid = imageGrid
+    let filters = String(TiebaBlockStore.changeVersion)
+      + (TiebaPreferenceSnapshot.bool("blockVideo", default: false) ? "v" : "-")
+      + (TiebaPreferenceSnapshot.bool("hideBlockedContent", default: false) ? "h" : "-")
+    let filtersChanged = publishedFilters != nil && publishedFilters != filters
+    publishedFilters = filters
     if (firstAppearance == false && appearanceChanged)
       || (firstTypographyAppearance == false && typographyChanged)
-      || gridChanged
+      || gridChanged || filtersChanged
     {
       discardReuseMemoForAppearance()
       publish(fresh: true)

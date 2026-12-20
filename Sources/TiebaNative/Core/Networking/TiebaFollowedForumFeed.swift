@@ -85,7 +85,7 @@ actor TiebaFollowedForumFeed {
       let failed = Set(pending)
       queue = pending.filter { names.contains($0) } + queue.filter { !failed.contains($0) }
     }
-    let rankedNamesForSort = Array(queue.prefix(12))
+    let rankedNamesForSort = selected == "level" ? Array(queue.prefix(12)) : []
     var seen = [String: Double]()
     for item in previous {
       seen[item.feedIdentity] = selected == "new" ? item.createTime : item.lastTime
@@ -119,18 +119,22 @@ actor TiebaFollowedForumFeed {
         }
       }
       failed.append(contentsOf: batch.filter { outstanding.contains($0) })
-      if items.count >= 5 || successes == 0 { break }
+      if items.count >= 5 { break }
     }
     try validate(token, uid)
-    if successes == 0 && !failed.isEmpty { throw URLError(.cannotLoadFromNetwork) }
+    if successes == 0 && !failed.isEmpty && (refresh || queue.isEmpty) {
+      throw URLError(.cannotLoadFromNetwork)
+    }
     owner = uid
     rotation = offset
     order = selected
     // 失败的吧可单独补拉一次，避免触底后无限重试。
-    retry = failed.filter { !pending.contains($0) }
-    remaining = queue + retry
+    let newFailures = failed.filter { !pending.contains($0) }
+    retry = pending.filter { queue.contains($0) } + newFailures
+    remaining = newFailures + queue
     allowed = names
-    let rank = Dictionary(rankedNamesForSort.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: min)
+    var rank = [String: Int]()
+    for (index, name) in rankedNamesForSort.enumerated() { rank[name] = index }
     let sorted = items.uniqueThreads().sorted { a, b in
       if selected == "level", a.forumName != b.forumName {
         return (rank[a.forumName] ?? Int.max) < (rank[b.forumName] ?? Int.max)

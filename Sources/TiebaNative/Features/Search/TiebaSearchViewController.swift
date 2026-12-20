@@ -138,7 +138,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
     // 排序按钮只在贴 tab 出结果后出现：数据/主题变化后向宿主同步一次顶栏。
     syncBarItems()
     // 深链带关键词（tiebalite://search?q=…）：出现后直接出结果，不再抢焦点。
-    guard !didOpenSearch else { return }
+    guard !didOpenSearch else { refilterThreadResults(); return }
     didOpenSearch = true
     if !initialKeyword.isEmpty, !hasSearched {
       let keyword = initialKeyword

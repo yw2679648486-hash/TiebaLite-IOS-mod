@@ -422,6 +422,19 @@ extension TiebaSearchViewController {
   /// 拉黑/屏蔽词过滤（审计 B8）：贴子结果落地前过 TiebaPostBlockFilter。
   /// 屏蔽作者只在本地 removeAll 行不够——重搜/翻页/预取命中时同一批内容会复活，
   /// 所以过滤放在每次写 threadHits 的入口（runSearch 两个分支 + 预取消费）。
+  func refilterThreadResults() {
+    guard !threadHits.isEmpty else { return }
+    let kept = visibleThreadHits(threadHits)
+    guard kept.count != threadHits.count else { return }
+    threadHits = kept
+    guard activeTab == .thread, !queryField.isFirstResponder else { return }
+    if kept.isEmpty {
+      showState(.empty(image: "doc.text.magnifyingglass", text: emptyText, retryTitle: "重试"))
+    } else {
+      publish(fresh: true)
+    }
+  }
+
   private func visibleThreadHits(_ hits: [TiebaSearchAPI.ThreadHit]) -> [TiebaSearchAPI.ThreadHit] {
     let filter = TiebaPostBlockFilter.load()
     let blockVideo = TiebaPreferenceSnapshot.bool("blockVideo", default: false)

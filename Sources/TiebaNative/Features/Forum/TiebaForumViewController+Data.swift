@@ -197,7 +197,8 @@ extension TiebaForumViewController {
   /// 行派发的输入版本串（偏好/屏蔽表/字号/网格开关都会让它变）。
   func rowVersionString() -> String {
     let options = TiebaTypedFeedRowOptions.current(closeMenuOptions: ["dislike", "block"])
-    return "\(rowInputsVersion)|\(TiebaBlockStore.changeVersion)|\(options.hideMedia)|\(options.showIpLocation)|\(options.imageGridLayout)|\(options.fontScale)|\(options.showBothUsername)|\(options.timestampStyle)"
+    let video = TiebaPreferenceSnapshot.bool("blockVideo", default: false)
+    return "\(video)|\(rowInputsVersion)|\(TiebaBlockStore.changeVersion)|\(options.hideMedia)|\(options.showIpLocation)|\(options.imageGridLayout)|\(options.fontScale)|\(options.showBothUsername)|\(options.timestampStyle)"
   }
 
   func makeTypedInputs() -> [TiebaTypedFeedRowInput] {

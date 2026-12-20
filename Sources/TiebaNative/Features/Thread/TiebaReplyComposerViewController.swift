@@ -82,8 +82,10 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     }
   }
 
-  @objc private func saveBeforeBackground() { saveDraft() }
+  @objc private func saveBeforeBackground() { if !collapsed { saveDraft() } }
   private var receipt: TiebaReplyResult?
+  private static var checking = Set<String>()
+  private var collapsed = false
   private var completed = false
   private var draftKey: String {
     "\(author)_\(target.threadId)_\(target.postId ?? "")_\(target.subPostId ?? "")"
@@ -107,6 +109,10 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     onSuccess: @escaping (TiebaReplyCheck) -> Void
   ) {
     let composer = TiebaReplyComposerViewController(target: target, onSuccess: onSuccess)
+    guard !checking.contains(composer.draftKey) else {
+      TiebaStatusPill.shared.show(message: "正在核对这条回复，请稍候", style: .info)
+      return
+    }
     composer.modalPresentationStyle = .pageSheet
     if let sheet = composer.sheetPresentationController {
       sheet.detents = [.medium(), .large()]
@@ -247,7 +253,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
-    if !completed {
+    if !completed && !collapsed {
       saveDraft()
     }
   }
@@ -272,7 +278,8 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     sendButton.isEnabled = !picking && (hasContent || receipt != nil) && !isSending
     sendButton.alpha = isSending ? 0 : 1
     textView.isEditable = !isSending && receipt == nil
-    cancelButton.isEnabled = !picking && !isSending
+    cancelButton.setTitle(isSending && receipt != nil ? "收起" : "取消", for: .normal)
+    cancelButton.isEnabled = !picking && (!isSending || receipt != nil)
     imageStrip.isUserInteractionEnabled = !isSending && receipt == nil
     emoticonButton.isEnabled = !isSending && receipt == nil
     imageButton.isEnabled = !picking && receipt == nil && isSending == false && images.count < Self.maxImages
@@ -406,6 +413,8 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   // MARK: - 发送
 
   @objc private func handleCancel() {
+    collapsed = isSending && receipt != nil
+    if collapsed { saveDraft() }
     dismiss(animated: true)
   }
 
@@ -423,11 +432,20 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   private func verify(_ result: TiebaReplyResult) async {
     receipt = result
+    Self.checking.insert(draftKey)
+    defer { Self.checking.remove(draftKey) }
     saveDraft()
+    updateState()
     statusLabel.text = "正在核对回复…"
     let outcome = await TiebaReplyAPI.check(result, author: author, parent: target.postId, forum: target.forumId)
     spinner.stopAnimating()
     if case .pending(let reason) = outcome {
+      if collapsed {
+        if author == TiebaBackgroundSnapshot.shared.uid {
+          TiebaStatusPill.shared.show(message: "回复暂未确认，可重新打开草稿核对", style: .info)
+        }
+        return
+      }
       isSending = false
       updateState()
       let hint = result.message.isEmpty ? "" : "\n贴吧提示：\(result.message.prefix(120))"
@@ -452,7 +470,13 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     try? FileManager.default.removeItem(at: draftFile)
     for image in images { try? FileManager.default.removeItem(at: image) }
     TiebaSceneHaptics.fire("action-success")
-    dismiss(animated: true) { [self] in self.onSuccess(outcome) }
+    if collapsed {
+      if author == TiebaBackgroundSnapshot.shared.uid {
+        TiebaStatusPill.shared.show(message: "当前账号已查到回复", style: .info)
+      }
+    } else {
+      dismiss(animated: true) { [self] in self.onSuccess(outcome) }
+    }
   }
 
   @objc private func handleSend() {

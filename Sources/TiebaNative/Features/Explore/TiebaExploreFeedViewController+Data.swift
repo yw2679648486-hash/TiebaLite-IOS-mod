@@ -16,6 +16,7 @@ extension TiebaExploreFeedViewController {
       showState(.login(text: "请先登录", secondary: "登录后查看关注动态"), animated: true)
       return
     }
+    isLoadingMore = false
     loadGeneration += 1
     let generation = loadGeneration
     let uid = feedOwner
@@ -40,7 +41,7 @@ extension TiebaExploreFeedViewController {
           let kept = TiebaFeedFilter.visible(
             items.filter { result.forums.contains($0.forumName) },
             filterAds: TiebaPreferenceSnapshot.bool("filterAdThreads", default: true))
-          if list.isAtTop {
+          if list.isAtTop || items.isEmpty {
             items = (result.items + kept).uniqueThreads()
           } else {
             items = (kept + result.items).uniqueThreads()
@@ -153,7 +154,7 @@ extension TiebaExploreFeedViewController {
         mode: mode, manual: isUserRefresh) { [weak self] rows, names in
         guard let self, generation == self.loadGeneration, owner == TiebaBackgroundSnapshot.shared.uid,
               self.items.isEmpty || self.list.isAtTop else { return }
-        let kept = self.items.filter { names.contains($0.forumName) }
+        let kept = TiebaFeedFilter.visible(self.items.filter { names.contains($0.forumName) }, filterAds: filterAds)
         self.items = (rows + kept).uniqueThreads()
         self.publishInPlace()
         self.showList()
