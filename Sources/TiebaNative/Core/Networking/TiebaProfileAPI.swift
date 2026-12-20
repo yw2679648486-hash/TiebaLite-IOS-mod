@@ -216,12 +216,14 @@ enum TiebaProfileAPI {
     uid: String,
     page: Int,
     isThread: Bool,
-    detail: TiebaProfileDetail?
+    detail: TiebaProfileDetail?,
+    checkingReply: Bool = false
   ) async throws -> (items: [TiebaTypedFeedItem], hasMore: Bool) {
     guard !uid.isEmpty else { return ([], false) }
     let data = try await TiebaForumAPI.protoPost(
       path: "/c/u/feed/userpost",
-      cmd: "303002&format=protobuf"
+      cmd: "303002&format=protobuf",
+      allowRetry: !checkingReply, readTimeout: checkingReply ? 6 : 15
     ) { common in
       var body = Tieba_UserPost_UserPostRequestData()
       body.common = common

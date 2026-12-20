@@ -368,12 +368,20 @@ enum TiebaThreadAPI {
     }
   }
 
+  // 写入后按回执定位，不读取旧缓存，也不与写入前的请求合并。
+  static func replyPage(threadId: String, pid: String) async throws -> TiebaThreadPage {
+    let data = try await fetchRawPageData(threadId: threadId, page: 1, postId: pid,
+                                          seeLz: false, sort: .asc, checkingReply: true)
+    return try await decodePageData(data, threadId: threadId, page: 1)
+  }
+
   private static func fetchRawPageData(
     threadId: String,
     page: Int,
     postId: String?,
     seeLz: Bool,
-    sort: TiebaThreadSort
+    sort: TiebaThreadSort,
+    checkingReply: Bool = false
   ) async throws -> Data {
     // 业务语义合并键：预热、SWR 回源与用户进帖拉的是同一页时必须合并在途
     // （commonRequest 的毫秒时间戳让 body 哈希必不同，不传键合并率恒 0）。
@@ -381,7 +389,8 @@ enum TiebaThreadAPI {
     return try await TiebaForumAPI.protoPost(
       path: "/c/f/pb/page",
       cmd: "302001&format=protobuf",
-      coalescingKey: coalescingKey
+      coalescingKey: checkingReply ? nil : coalescingKey,
+      allowRetry: !checkingReply, readTimeout: checkingReply ? 6 : 15
     ) { common in
       var request = Tieba_PbPage_PbPageRequestData()
       request.common = common
@@ -438,19 +447,22 @@ enum TiebaThreadAPI {
     threadId: String,
     postId: String,
     forumId: String,
-    page: Int
+    page: Int,
+    subPostId: String? = nil
   ) async throws -> TiebaThreadFloorPage {
     guard !threadId.isEmpty, !postId.isEmpty else { throw TiebaForumAPIError.invalidURL }
     let coalescingKey = "threadfloor|\(threadId)|\(postId)|\(forumId)|\(page)"
     let data = try await TiebaForumAPI.protoPost(
       path: "/c/f/pb/floor",
       cmd: "302002&format=protobuf",
-      coalescingKey: coalescingKey
+      coalescingKey: subPostId == nil ? coalescingKey : nil,
+      allowRetry: subPostId == nil, readTimeout: subPostId == nil ? 15 : 6
     ) { common in
       var request = Tieba_PbFloor_PbFloorRequestData()
       request.common = common
       request.kz = Int64(threadId) ?? 0
       request.pid = Int64(postId) ?? 0
+      if let subPostId, let spid = Int64(subPostId) { request.spid = spid }
       request.pn = Int32(page)
       request.forumID = Int64(forumId) ?? 0
       // 服务端要求的非零常量（其余保持 proto 默认 0）。

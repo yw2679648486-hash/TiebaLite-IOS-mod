@@ -409,9 +409,25 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       title: title
     )
     TiebaSceneHaptics.fire("sheet-present")
-    TiebaReplyComposerViewController.present(target: target, from: presenterViewController) { [weak self] _ in
-      TiebaStatusPill.shared.show(message: "回复成功", style: .success)
-      self?.reloadReplies()
+    TiebaReplyComposerViewController.present(target: target, from: presenterViewController) { [weak self] outcome in
+      guard let self else { return }
+      switch outcome {
+      case .thread(let page):
+        self.loadGeneration += 1
+        self.isLoading = false
+        self.seeLz = false
+        self.sort = .asc
+        self.apply(page, replacing: true, generation: self.loadGeneration, keepMain: true)
+        self.list.scrollToTop(animated: false)
+        TiebaStatusPill.shared.show(message: "当前账号已在原帖查到回复", style: .success)
+      case .floor(let page):
+        if let parent = page.floorPost ?? floorPost {
+          TiebaSubpostsViewController.prepareReplyPage(page, thread: self.threadId, parent: parent.id)
+          self.openSubPosts(parent)
+        }
+        TiebaStatusPill.shared.show(message: "当前账号已在楼中楼查到回复", style: .success)
+      case .pending: break
+      }
     }
   }
 }

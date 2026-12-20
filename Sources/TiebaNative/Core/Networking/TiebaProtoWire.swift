@@ -142,8 +142,9 @@ struct TiebaProtoReader {
   }
 
   mutating func readBytes() throws -> Data {
-    let length = Int(try readVarint())
-    guard length >= 0, index + length <= bytes.count else { throw TiebaProtoWireError.truncated }
+    let rawLength = try readVarint()
+    guard rawLength <= UInt64(bytes.count - index) else { throw TiebaProtoWireError.truncated }
+    let length = Int(rawLength)
     let slice = bytes[index..<(index + length)]
     index += length
     return Data(slice)

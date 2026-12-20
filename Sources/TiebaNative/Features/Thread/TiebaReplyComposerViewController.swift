@@ -27,7 +27,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   private static let maxImages = 9
 
   private let target: Target
-  private let onSuccess: (TiebaReplyResult) -> Void
+  private let onSuccess: (TiebaReplyCheck) -> Void
   private let titleLabel = UILabel()
   private let cancelButton = UIButton(type: .system)
   private let sendButton = UIButton(type: .system)
@@ -52,15 +52,23 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   private var images: [URL] = []
 
   /// 同一回复对象的未发送草稿（关掉 sheet 再打开不丢字）。
-  private static var drafts: [String: String] = [:]
+  private let author = TiebaBackgroundSnapshot.shared.uid
+  private struct Draft {
+    let text: String
+    let images: [URL]
+    let receipt: TiebaReplyResult?
+  }
+  private static var drafts: [String: Draft] = [:]
+  private var receipt: TiebaReplyResult?
+  private var completed = false
   private var draftKey: String {
-    "\(target.threadId)_\(target.postId ?? "")_\(target.subPostId ?? "")"
+    "\(author)_\(target.threadId)_\(target.postId ?? "")_\(target.subPostId ?? "")"
   }
 
   /// 只有回主题帖能带图。
   private var allowsImages: Bool { (target.postId ?? "").isEmpty }
 
-  init(target: Target, onSuccess: @escaping (TiebaReplyResult) -> Void) {
+  init(target: Target, onSuccess: @escaping (TiebaReplyCheck) -> Void) {
     self.target = target
     self.onSuccess = onSuccess
     super.init(nibName: nil, bundle: nil)
@@ -72,7 +80,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   static func present(
     target: Target,
     from presenter: UIViewController,
-    onSuccess: @escaping (TiebaReplyResult) -> Void
+    onSuccess: @escaping (TiebaReplyCheck) -> Void
   ) {
     let composer = TiebaReplyComposerViewController(target: target, onSuccess: onSuccess)
     composer.modalPresentationStyle = .pageSheet
@@ -108,7 +116,10 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     textView.layer.cornerCurve = .continuous
     textView.textContainerInset = UIEdgeInsets(top: 12, left: 8, bottom: 12, right: 8)
     textView.delegate = self
-    textView.text = Self.drafts[draftKey] ?? ""
+    let draft = Self.drafts[draftKey]
+    textView.text = draft?.text ?? ""
+    images = draft?.images ?? []
+    receipt = draft?.receipt
 
     placeholderLabel.text = "说点什么…"
     placeholderLabel.font = .preferredFont(forTextStyle: .body)
@@ -153,6 +164,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     ])
     imageStripHeight = imageStrip.heightAnchor.constraint(equalToConstant: 0)
     imageStripHeight?.isActive = true
+    if !images.isEmpty { reloadImageStrip() }
     updateState()
   }
 
@@ -202,7 +214,9 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
-    Self.drafts[draftKey] = textView.text
+    if !completed {
+      Self.drafts[draftKey] = Draft(text: textView.text ?? "", images: images, receipt: receipt)
+    }
   }
 
   func textViewDidChange(_ textView: UITextView) {
@@ -216,15 +230,17 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   private func updateState() {
     placeholderLabel.isHidden = textView.text.isEmpty == false
     let hasContent = trimmedText.isEmpty == false || images.isEmpty == false
-    sendButton.isEnabled = hasContent && isSending == false
+    sendButton.setTitle(receipt == nil ? "发送" : "重新核对", for: .normal)
+    sendButton.isEnabled = (hasContent || receipt != nil) && !isSending
     sendButton.alpha = isSending ? 0 : 1
-    textView.isEditable = isSending == false
+    textView.isEditable = !isSending && receipt == nil
     cancelButton.isEnabled = isSending == false
-    emoticonButton.isEnabled = isSending == false
-    imageButton.isEnabled = isSending == false && images.count < Self.maxImages
+    imageStrip.isUserInteractionEnabled = !isSending && receipt == nil
+    emoticonButton.isEnabled = !isSending && receipt == nil
+    imageButton.isEnabled = receipt == nil && isSending == false && images.count < Self.maxImages
     isModalInPresentation = isSending || hasContent
     if isSending == false {
-      statusLabel.text = images.isEmpty ? nil : "\(images.count)/\(Self.maxImages) 张图片"
+      statusLabel.text = receipt != nil ? "待核对，未重发" : (images.isEmpty ? nil : "\(images.count)/\(Self.maxImages) 张图片")
     }
   }
 
@@ -343,14 +359,52 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     }
   }
 
+  private func verify(_ result: TiebaReplyResult) async {
+    receipt = result
+    statusLabel.text = "正在核对回复…"
+    let outcome = await TiebaReplyAPI.check(result, author: author, parent: target.postId, forum: target.forumId)
+    spinner.stopAnimating()
+    if case .pending(let reason) = outcome {
+      isSending = false
+      updateState()
+      let hint = result.message.isEmpty ? "" : "\n贴吧提示：\(result.message.prefix(120))"
+      let alert = UIAlertController(title: "暂未确认回复可见",
+        message: "\(reason)\(hint)\n回复编号：\(result.postId)\n草稿已保留。重新核对只会查询，不会再次发送。",
+        preferredStyle: .alert)
+      alert.addAction(UIAlertAction(title: "保留草稿", style: .cancel))
+      alert.addAction(UIAlertAction(title: "重新核对", style: .default) { [weak self] _ in
+        self?.handleSend()
+      })
+      alert.addAction(UIAlertAction(title: "放弃核对，继续编辑", style: .destructive) { [weak self] _ in
+        self?.receipt = nil
+        self?.updateState()
+        self?.textView.becomeFirstResponder()
+      })
+      present(alert, animated: true)
+      return
+    }
+    completed = true
+    Self.drafts[draftKey] = nil
+    TiebaSceneHaptics.fire("action-success")
+    dismiss(animated: true) { [self] in self.onSuccess(outcome) }
+  }
+
   @objc private func handleSend() {
     let text = trimmedText
-    guard text.isEmpty == false || images.isEmpty == false, isSending == false else { return }
+    guard !isSending, !text.isEmpty || !images.isEmpty || receipt != nil else { return }
+    guard !author.isEmpty, author == TiebaBackgroundSnapshot.shared.uid else {
+      statusLabel.text = "登录状态已变，请重新打开"
+      return
+    }
     isSending = true
     spinner.startAnimating()
     updateState()
     TiebaSceneHaptics.fire("press")
 
+    if let receipt {
+      Task { @MainActor in await self.verify(receipt) }
+      return
+    }
     var prefix = ""
     if let subId = target.subPostId, subId.isEmpty == false,
        let name = target.replyUserName, name.isEmpty == false {
@@ -359,7 +413,6 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     let account = TiebaSession.currentAccount()
     let nameShow = (account?.nameShow.isEmpty ?? true) ? (account?.name ?? "") : (account?.nameShow ?? "")
     let target = self.target
-    let key = draftKey
     let pending = allowsImages ? images : []
     let watermark = Self.watermarkType()
     Task { @MainActor in
@@ -370,6 +423,9 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
           let uploaded = try await TiebaImageUploadAPI.upload(
             fileURL: url, forumName: target.forumName, watermarkType: watermark)
           tokens.append(uploaded.contentToken)
+        }
+        guard self.author == TiebaBackgroundSnapshot.shared.uid else {
+          throw TiebaReplyError(message: "登录账号已变化，请重新打开回复页。")
         }
         self.statusLabel.text = "正在发送…"
         var content = prefix + text
@@ -382,18 +438,13 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
           forumName: target.forumName,
           threadId: target.threadId,
           nameShow: nameShow,
+          author: self.author,
           postId: target.postId,
           subPostId: target.subPostId,
           replyUserId: target.replyUserId
         )
-        Self.drafts[key] = nil
-        self.textView.text = ""
-        self.images = []
-        self.isSending = false
-        self.spinner.stopAnimating()
-        TiebaSceneHaptics.fire("action-success")
-        self.dismiss(animated: true)
-        self.onSuccess(result)
+        TiebaUserProfileViewController.replyRevision += 1
+        await self.verify(result)
       } catch {
         self.isSending = false
         self.spinner.stopAnimating()
@@ -401,7 +452,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
         TiebaSceneHaptics.fire("action-fail")
         let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         let alert = UIAlertController(
-          title: "发送失败",
+          title: error is TiebaReplyError ? "未确认发送成功" : "无法确认发送结果，请先查看原帖",
           message: detail.isEmpty ? "请稍后重试" : detail,
           preferredStyle: .alert
         )

@@ -429,6 +429,12 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
 
   // MARK: - 生命周期
 
+  // 只在从主题页回复某楼后，交给紧接着打开的对应楼中楼。
+  private static var replyPage: (thread: String, parent: String, account: String, page: TiebaThreadFloorPage)?
+  static func prepareReplyPage(_ page: TiebaThreadFloorPage, thread: String, parent: String) {
+    replyPage = (thread, parent, TiebaBackgroundSnapshot.shared.uid, page)
+  }
+
   override func viewDidLoad() {
     super.viewDidLoad()
     applyPalette()
@@ -440,7 +446,14 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     list.onScroll = { [weak self] scrollView in
       self?.updateParentHeaderOffset(scrollView)
     }
-    reload()
+    let seed = Self.replyPage
+    Self.replyPage = nil
+    if let seed, seed.thread == threadId, seed.parent == postId,
+       seed.account == TiebaBackgroundSnapshot.shared.uid {
+      apply(seed.page, replacing: true, generation: loadGeneration)
+    } else {
+      reload()
+    }
   }
 
   override func viewDidAppear(_ animated: Bool) {
@@ -563,7 +576,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   private func apply(_ page: TiebaThreadFloorPage, replacing: Bool, generation: Int) {
     guard generation == loadGeneration else { return }
     if replacing {
-      floorPost = page.floorPost
+      floorPost = page.floorPost ?? floorPost
       subPosts = page.subPosts
       if displayFloor.isEmpty, let floor = page.floorPost?.floor, floor > 0 {
         displayFloor = String(floor)
@@ -785,11 +798,14 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       title: title
     )
     TiebaSceneHaptics.fire("sheet-present")
-    TiebaReplyComposerViewController.present(target: target, from: presenterViewController) { [weak self] _ in
-      guard let self else { return }
-      self.pill.showResult(success: true, text: "回复成功")
-      self.isUserRefresh = true
-      self.reload()
+    TiebaReplyComposerViewController.present(target: target, from: presenterViewController) { [weak self] outcome in
+      guard let self, case .floor(let page) = outcome else { return }
+      self.loadGeneration += 1
+      self.isLoading = false
+      self.isLoadingMore = false
+      self.apply(page, replacing: true, generation: self.loadGeneration)
+      self.list.scrollToTop(animated: false)
+      self.pill.showResult(success: true, text: "当前账号已查到回复")
     }
   }
 

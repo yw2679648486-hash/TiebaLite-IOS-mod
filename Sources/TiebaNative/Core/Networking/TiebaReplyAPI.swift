@@ -3,7 +3,7 @@
 // 通道：官方 v12 protobuf `POST /c/c/post/add?cmd=309731&format=protobuf`。
 // 本仓生成 proto 缺 AddPostRequest，按 Android `AddPostRequestData.proto` 的字段号用
 // TiebaProtoWire 手工编码；common 用 12.35.1.0（Android TIEBA_V12_POST：发帖与风控参数
-// 绑定，带 tbs / device_score）。发帖不是幂等写：走 protoPost(allowRetry: false)。
+// 绑定，带 tbs / device_score）。写入只提交一次，返回编号后另行读取。
 //
 // 字段取值与 Android MixedTiebaApiImpl.addPostFlow 逐项对齐：
 //  - 回主题帖：postId / subPostId 都空，post_from=13，带空串 v_fid/v_fname 与 barrage_time=0；
@@ -18,7 +18,50 @@ struct TiebaReplyResult: Sendable {
   let message: String
 }
 
+enum TiebaReplyCheck: Sendable {
+  case thread(TiebaThreadPage)
+  case floor(TiebaThreadFloorPage)
+  case pending(String)
+}
+
 enum TiebaReplyAPI {
+  /// 仅核对当前账号可见性。账号历史命中和原帖命中是不同的证据。
+  static func check(_ receipt: TiebaReplyResult, author: String, parent: String?,
+                    forum: String) async -> TiebaReplyCheck {
+    let changed = TiebaReplyCheck.pending("登录账号已变化，无法核对这条回复。")
+    guard !author.isEmpty, TiebaBackgroundSnapshot.shared.uid == author else { return changed }
+    var readFailed = false
+    do {
+      if let parent, !parent.isEmpty {
+        let page = try await TiebaThreadAPI.floor(threadId: receipt.threadId, postId: parent,
+          forumId: forum, page: 1, subPostId: receipt.postId)
+        guard TiebaBackgroundSnapshot.shared.uid == author else { return changed }
+        if (page.floorPost == nil || page.floorPost?.id == parent),
+           page.subPosts.contains(where: { $0.id == receipt.postId && $0.authorId == author }) {
+          return .floor(page)
+        }
+      } else {
+        let page = try await TiebaThreadAPI.replyPage(threadId: receipt.threadId, pid: receipt.postId)
+        guard TiebaBackgroundSnapshot.shared.uid == author else { return changed }
+        if (page.thread == nil || page.thread?.id == receipt.threadId),
+           page.posts.contains(where: { $0.id == receipt.postId && $0.authorId == author && $0.floor != 1 }) {
+          return .thread(page)
+        }
+      }
+    } catch { readFailed = true }
+    guard TiebaBackgroundSnapshot.shared.uid == author else { return changed }
+    do {
+      let history = try await TiebaProfileAPI.posts(uid: author, page: 1, isThread: false,
+                                                     detail: nil, checkingReply: true)
+      guard TiebaBackgroundSnapshot.shared.uid == author else { return changed }
+      if history.items.contains(where: { $0.threadId == receipt.threadId && $0.firstPostId == receipt.postId }) {
+        return .pending("最近的回复记录里已有这条回复，暂时无法在原帖确认。")
+      }
+    } catch { readFailed = true }
+    return .pending(readFailed ? "未能完成联网核对，暂时无法确认回复是否可见。" :
+      "服务器返回了回复编号，但原帖和最近的回复记录里都没有查到。")
+  }
+
   /// Android ClientVersion.TIEBA_V12_POST。
   private static let postClientVersion = "12.35.1.0"
 
@@ -28,15 +71,29 @@ enum TiebaReplyAPI {
     forumName: String,
     threadId: String,
     nameShow: String,
+    author: String,
     postId: String? = nil,
     subPostId: String? = nil,
     replyUserId: String? = nil
   ) async throws -> TiebaReplyResult {
     let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty, !threadId.isEmpty else { throw TiebaForumAPIError.invalidResponse }
+    guard (Int64(threadId) ?? 0) > 0, (Int64(forumId) ?? 0) > 0,
+          !forumName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw TiebaReplyError(message: "帖子或吧信息不完整，请从吧主页重新打开帖子。")
+    }
+    if let parent = postId, (Int64(parent) ?? 0) <= 0 {
+      throw TiebaReplyError(message: "缺少被回复楼层的编号，请刷新后重试。")
+    }
+    if let sub = subPostId, postId == nil || (Int64(sub) ?? 0) <= 0 || (Int64(replyUserId ?? "") ?? 0) <= 0 {
+      throw TiebaReplyError(message: "楼中楼回复对象不完整，请刷新后重试。")
+    }
     let tbs = try await TiebaSession.requireTbs()
 
     let snapshot = TiebaBackgroundSnapshot.shared
+    guard !snapshot.bduss.isEmpty, !author.isEmpty, snapshot.uid == author else {
+      throw TiebaReplyError(message: "登录状态已变化，未发送回复。")
+    }
     let zid = snapshot.zid
     var common = TiebaForumAPI.commonRequest(clientVersion: postClientVersion)
     common.tbs = tbs
@@ -52,7 +109,7 @@ enum TiebaReplyAPI {
 
     var body: [UInt8] = []
     body += TiebaProtoWire.fieldMessage(1, commonBytes)
-    body += TiebaProtoWire.fieldString(4, tbs)
+    // 与 Android AddPostRequestData 一致，tbs 只写入 common。
     body += TiebaProtoWire.fieldString(6, "1") // anonymous
     body += TiebaProtoWire.fieldString(7, "0") // can_no_forum
     body += TiebaProtoWire.fieldString(8, "0") // is_feedback
@@ -61,7 +118,7 @@ enum TiebaReplyAPI {
     body += TiebaProtoWire.fieldString(16, "12") // vcode_tag
     body += TiebaProtoWire.fieldString(18, "1") // new_vcode
     body += TiebaProtoWire.fieldString(19, text) // content
-    if quoteId != nil, let replyUserId, !replyUserId.isEmpty {
+    if quoteId != nil, let replyUserId, (Int64(replyUserId) ?? 0) > 0 {
       body += present(20, replyUserId) // reply_uid
     }
     body += TiebaProtoWire.fieldString(26, forumId) // fid
@@ -123,6 +180,7 @@ enum TiebaReplyAPI {
       "cuid_galaxy3": cuid,
     ]
     // 非幂等写：不重试。
+    guard snapshot.uid == author else { throw TiebaReplyError(message: "账号已切换，未发送回复。") }
     let data = try await TiebaNativeClient.shared.postProto(
       urlString: "https://tiebac.baidu.com/c/c/post/add?cmd=309731&format=protobuf",
       headers: headers,
@@ -132,7 +190,11 @@ enum TiebaReplyAPI {
       requestId: "native-addpost-\(UUID().uuidString)",
       timeout: 20
     )
-    return try parse(data, fallbackThreadId: threadId)
+    let receipt = try parse(data, fallbackThreadId: threadId)
+    guard receipt.postId != quoteId, receipt.postId != subId else {
+      throw TiebaReplyError(message: "服务器返回了原回复编号，未能确认新增回复。")
+    }
+    return receipt
   }
 
   private static let deviceModel = "SM-G9910"
@@ -205,8 +267,7 @@ enum TiebaReplyAPI {
   /// AddPostResponse { Error error = 1; AddPostResponseData data = 2 }，
   /// data { tid = 2; pid = 3; msg = 5; pre_msg = 6; info(PostAntiInfo) = 14;
   ///        ext_msg = 18; toast = 19 }。
-  /// 成功的唯一判据是拿到 pid：没有 pid（要验证码 / 被拦截）一律按失败上抛，
-  /// 不能再显示「回复成功」。
+  /// 编号仅用于后续回查，不能证明回复可见。
   private static func parse(_ data: Data, fallbackThreadId: String) throws -> TiebaReplyResult {
     var reader = TiebaProtoReader(data)
     var threadId = ""
@@ -214,7 +275,7 @@ enum TiebaReplyAPI {
     var message = ""
     var preMessage = ""
     var extMessage = ""
-    var needVcode = ""
+    var needVcode = false
     var blockContent = ""
     var toastText = ""
     while let field = try reader.nextField() {
@@ -233,10 +294,20 @@ enum TiebaReplyAPI {
             var info = TiebaProtoReader(try inner.readBytes())
             while let item = try info.nextField() {
               switch (item.field, item.wire) {
-              case (3, 2): needVcode = try info.readString()
+              case (3, 2):
+                let flag = try info.readString()
+                if flag == "1" || flag.lowercased() == "true" { needVcode = true }
               case (8, 2): blockContent = try info.readString()
               default: try info.skip(wire: item.wire)
               }
+            }
+          case (17, 2):
+            var challenge = TiebaProtoReader(try inner.readBytes())
+            while let item = try challenge.nextField() {
+              if item.field == 2, item.wire == 2 {
+                let url = try challenge.readString()
+                if !url.isEmpty { needVcode = true }
+              } else { try challenge.skip(wire: item.wire) }
             }
           case (19, 2):
             var toast = TiebaProtoReader(try inner.readBytes())
@@ -261,23 +332,19 @@ enum TiebaReplyAPI {
         try reader.skip(wire: field.wire)
       }
     }
-    let pid = postId.trimmingCharacters(in: .whitespaces)
-    guard pid.isEmpty == false, pid != "0" else {
-      var reason = ""
-      if needVcode == "1" {
-        reason = "贴吧要求输入验证码，暂不支持在本 App 内完成。可以先在官方客户端或网页版发一次。"
-      }
-      for candidate in [blockContent, toastText, preMessage, extMessage, message]
-      where reason.isEmpty && candidate.isEmpty == false {
-        reason = candidate
-      }
-      throw TiebaReplyError(message: reason.isEmpty ? "服务器没有返回楼层号，回复可能未发出" : reason)
+    if needVcode {
+      throw TiebaReplyError(message: "贴吧要求验证码，请在官方客户端完成验证。")
     }
-    return TiebaReplyResult(
-      threadId: threadId.isEmpty ? fallbackThreadId : threadId,
-      postId: pid,
-      message: message
-    )
+    if !blockContent.isEmpty && blockContent != "0" {
+      throw TiebaReplyError(message: blockContent)
+    }
+    let pid = postId.trimmingCharacters(in: .whitespacesAndNewlines)
+    let hint = [toastText, preMessage, extMessage, message].first { !$0.isEmpty } ?? ""
+    guard let number = Int64(pid), number > 0, String(number) == pid,
+          threadId.isEmpty || threadId == fallbackThreadId else {
+      throw TiebaReplyError(message: hint.isEmpty ? "未收到与当前帖子匹配的有效回复编号。" : hint)
+    }
+    return TiebaReplyResult(threadId: fallbackThreadId, postId: pid, message: hint)
   }
 }
 

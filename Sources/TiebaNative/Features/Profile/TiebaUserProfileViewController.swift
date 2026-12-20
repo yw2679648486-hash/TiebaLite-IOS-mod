@@ -100,6 +100,17 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
     reload()
   }
 
+  static var replyRevision = 0
+  private var lastReplyRevision = TiebaUserProfileViewController.replyRevision
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    guard lastReplyRevision != Self.replyRevision else { return }
+    lastReplyRevision = Self.replyRevision
+    guard isOwn, activeTab == "replies" else { return }
+    Task { @MainActor in await self.loadList(reset: true) }
+  }
+
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     applyInsets()
