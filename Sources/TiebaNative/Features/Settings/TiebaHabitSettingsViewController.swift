@@ -88,6 +88,9 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
   private static let startTabs: [(value: String, label: String)] = [
     ("index", "关注"), ("explore", "动态"), ("notifications", "消息"), ("profile", "我的"),
   ]
+  private static let feedOrders: [(value: String, label: String)] = [
+    ("balanced", "均衡推荐"), ("reply", "最新回复"), ("new", "最新发布"), ("level", "吧等级优先"),
+  ]
   private static let sortTypes: [(value: String, label: String)] = [
     ("0", "按回复时间"), ("1", "按发贴时间"),
   ]
@@ -111,7 +114,7 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
   private static let preferenceKeys = [
     "homePageShowHistoryForum", "forumListSingle", "startTab", "incognitoMode",
     "useBuiltInBrowser",
-    "navBarDoubleTapToTop", "tabBarMinimizeEnabled", "defaultSortType", "defaultPostSort",
+    "navBarDoubleTapToTop", "tabBarMinimizeEnabled", "defaultSortType", "defaultPostSort", "followedFeedOrder",
     "hideMedia",
     "imageGridLayout",
     "showBothUsername", "showShortcutInThread", "threadShowForumName", "forumFabFunction",
@@ -167,6 +170,8 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
     setFlag("showLevelBadge", default: true)
     setFlag("showLevelTitle", default: false)
     setFlag("hideBlockedContent", default: false)
+    form.setValue(id: "followedFeedOrder", value: TiebaPreferences.string(
+      "followedFeedOrder", allowed: Self.feedOrders.map(\.value), default: "balanced"))
     setFlag("blockVideo", default: false)
     setFlag("filterAdThreads", default: true)
     setFlag("filterDeletedThreads", default: true)
@@ -286,6 +291,9 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
           toggle(
             "exploreShowFollowedForums", "显示「关注吧」栏", "star.fill", default: true,
             subtitle: "只看已关注的吧里的新帖和有新回复的帖子"),
+          picker("followedFeedOrder", "关注吧排序", table: Self.feedOrders,
+            value: TiebaPreferences.string("followedFeedOrder", allowed: Self.feedOrders.map(\.value), default: "balanced"),
+            icon: "arrow.up.arrow.down", subtitle: "下拉刷新后生效，时间排序按每批加载的帖子计算"),
           toggle(
             "exploreShowHot", "显示「热榜」栏", "flame.fill", default: true),
           toggle(

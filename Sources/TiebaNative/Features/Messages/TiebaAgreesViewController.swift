@@ -94,7 +94,34 @@ final class TiebaAgreesViewController: UIViewController, TiebaMessagePage {
     return resolved
   }
 
+  private var accountID = TiebaBackgroundSnapshot.shared.uid
+  private var initialRequest: Task<Void, Never>?
+  private var moreRequest: Task<Void, Never>?
+
+  func resetAccountIfNeeded() {
+    let uid = TiebaBackgroundSnapshot.shared.uid
+    guard uid != accountID else { return }
+    accountID = uid
+    listGeneration &+= 1
+    initialRequest?.cancel()
+    moreRequest?.cancel()
+    items.removeAll()
+    visibleItems.removeAll()
+    isLoading = false
+    isLoadingMore = false
+    isUserRefresh = false
+    reloadRequested = false
+    hasMore = false
+    lastLoadedAt = .distantPast
+    if isViewLoaded {
+      list.endRefreshing()
+      publish(fresh: true)
+      showState(.loading)
+    }
+  }
+
   func loadIfNeeded() {
+    resetAccountIfNeeded()
     if items.isEmpty, !isLoading { load() }
   }
 
@@ -135,12 +162,15 @@ final class TiebaAgreesViewController: UIViewController, TiebaMessagePage {
     let generation = listGeneration
     if items.isEmpty { showState(.loading) }
     let targetPage = page
-    Task { @MainActor in
+    let owner = accountID
+    initialRequest = Task { @MainActor in
       defer {
-        isLoading = false
-        isUserRefresh = false
-        list.endRefreshing()
-        if reloadRequested { load() }
+        if generation == listGeneration {
+          isLoading = false
+          isUserRefresh = false
+          list.endRefreshing()
+          if reloadRequested { load() }
+        }
       }
       do {
         let result = try await TiebaMessageExtraAPI.agrees(
@@ -148,7 +178,7 @@ final class TiebaAgreesViewController: UIViewController, TiebaMessagePage {
           count: 20,
           page: targetPage
         )
-        guard generation == listGeneration else { return }
+        guard owner == TiebaBackgroundSnapshot.shared.uid, generation == listGeneration else { return }
         items = result.items
         hasMore = result.hasMore
         nextAgreeId = result.nextAgreeId ?? items.last?.agreeId ?? 0
@@ -165,6 +195,7 @@ final class TiebaAgreesViewController: UIViewController, TiebaMessagePage {
         }
         if isUserRefresh { TiebaSceneHaptics.fire("toggle") }
       } catch {
+        guard owner == TiebaBackgroundSnapshot.shared.uid, generation == listGeneration else { return }
         if items.isEmpty {
           showState(.error(error.localizedDescription))
         } else {
@@ -186,10 +217,11 @@ final class TiebaAgreesViewController: UIViewController, TiebaMessagePage {
     let cursor = nextAgreeId
     let targetPage = page
     let generation = listGeneration
-    Task { @MainActor in
+    let owner = accountID
+    moreRequest = Task { @MainActor in
       var didFail = false
       defer {
-        isLoadingMore = false
+        if generation == listGeneration { isLoadingMore = false }
         // 翻页失败只留一颗可点的「重试」页脚（.more 态触底自动加载，无按钮）。
         if generation == listGeneration {
           list.footerState = didFail ? .retry : (hasMore ? .more : .none)
@@ -201,7 +233,7 @@ final class TiebaAgreesViewController: UIViewController, TiebaMessagePage {
           count: 20,
           page: targetPage
         )
-        guard generation == listGeneration else { return }
+        guard owner == TiebaBackgroundSnapshot.shared.uid, generation == listGeneration else { return }
         // 游标翻页只 append；服务端可能因新赞插入而回吐重复 agree_id，去重保序。
         let known = Set(items.map(\.agreeId))
         let fresh = result.items.filter { !known.contains($0.agreeId) }
@@ -213,6 +245,7 @@ final class TiebaAgreesViewController: UIViewController, TiebaMessagePage {
         applyFilter()
         publish(fresh: false)
       } catch {
+        guard owner == TiebaBackgroundSnapshot.shared.uid, generation == listGeneration else { return }
         didFail = true
         TiebaStatusPill.shared.show(message: "加载失败", style: .error)
       }

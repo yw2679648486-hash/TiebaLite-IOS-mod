@@ -88,7 +88,8 @@ enum TiebaSearchAPI {
     page: Int,
     order: Int
   ) async throws -> (hits: [ThreadHit], hasMore: Bool) {
-    let cacheKey = "\(keyword)\u{1F}\(page)\u{1F}\(order)" as NSString
+    let owner = TiebaBackgroundSnapshot.shared.uid
+    let cacheKey = "\(owner)\u{1F}\(keyword)\u{1F}\(page)\u{1F}\(order)" as NSString
     if let box = threadPageCache.object(forKey: cacheKey), box.isFresh {
       return (box.hits, box.hasMore)
     }
@@ -115,6 +116,7 @@ enum TiebaSearchAPI {
       return ThreadHit(id: id, keyword: keyword, item: typed)
     }
     let hasMore = (TiebaSimpleRowParser.double(data["has_more"] ?? data["hasMore"]) ?? 0) == 1
+    guard owner == TiebaBackgroundSnapshot.shared.uid else { throw CancellationError() }
     if !hits.isEmpty {
       threadPageCache.setObject(ThreadPageBox(hits: hits, hasMore: hasMore), forKey: cacheKey)
     }

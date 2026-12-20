@@ -181,6 +181,7 @@ final class TiebaSearchViewController: UIViewController, TiebaNativeScreen {
   /// 已预取但尚未发布的下一页。只缓存一页：预取是为了"滚到底不等待"，
   /// 不是为了把整个结果集读进内存（内存/流量换不来体验）。
   struct PrefetchedPage {
+    let owner: String
     let keyword: String
     let order: Int
     let page: Int

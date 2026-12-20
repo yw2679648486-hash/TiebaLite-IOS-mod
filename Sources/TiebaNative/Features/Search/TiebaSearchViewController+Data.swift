@@ -370,7 +370,7 @@ extension TiebaSearchViewController {
   func loadMore() {
     guard activeTab == .thread, hasMore, !isLoading else { return }
     // 预取命中：直接发布，不再发一次网络（用户滚到底的等待被提前消化掉了）。
-    if let ready = prefetched, ready.page == page + 1,
+    if let ready = prefetched, ready.owner == TiebaBackgroundSnapshot.shared.uid, ready.page == page + 1,
       ready.keyword == keyword, ready.order == order
     {
       prefetched = nil
@@ -392,7 +392,8 @@ extension TiebaSearchViewController {
     guard activeTab == .thread, hasMore, !isLoading, total > 0 else { return }
     guard total - visibleEnd <= 4 else { return }
     let next = page + 1
-    if let prefetched, prefetched.page == next,
+    let owner = TiebaBackgroundSnapshot.shared.uid
+    if let prefetched, prefetched.owner == owner, prefetched.page == next,
       prefetched.keyword == keyword, prefetched.order == order
     {
       return
@@ -410,7 +411,8 @@ extension TiebaSearchViewController {
       ) else { return }
       // 响应回来时用户可能已经改词/改排序/翻页：只在"游标没动"时才收下。
       guard word == keyword, sortOrder == order, page + 1 == next, !isLoading else { return }
-      prefetched = PrefetchedPage(
+      guard owner == TiebaBackgroundSnapshot.shared.uid else { return }
+      prefetched = PrefetchedPage(owner: owner,
         keyword: word, order: sortOrder, page: next,
         hits: result.hits, hasMore: result.hasMore
       )
@@ -422,9 +424,11 @@ extension TiebaSearchViewController {
   /// 所以过滤放在每次写 threadHits 的入口（runSearch 两个分支 + 预取消费）。
   private func visibleThreadHits(_ hits: [TiebaSearchAPI.ThreadHit]) -> [TiebaSearchAPI.ThreadHit] {
     let filter = TiebaPostBlockFilter.load()
-    guard !filter.isEmpty || !filter.users.isEmpty else { return hits }
+    let blockVideo = TiebaPreferenceSnapshot.bool("blockVideo", default: false)
+    guard blockVideo || !filter.isEmpty || !filter.users.isEmpty else { return hits }
     return hits.filter { hit in
       let item = hit.item
+      if blockVideo && item.isVideo { return false }
       if !filter.isEmpty {
         if filter.isContentBlocked("\(item.title) \(item.abstractText)") { return false }
       }

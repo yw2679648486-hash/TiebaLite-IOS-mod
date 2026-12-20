@@ -9,6 +9,7 @@ import UIKit
 @MainActor
 protocol TiebaMessagePage: UIViewController {
   /// 首次加载 / 段切回前台时补拉。
+  func resetAccountIfNeeded()
   func loadIfNeeded()
   /// 段切到前台：陈旧判断 + 页度量被挤出时重推。
   func handleBecameVisible()

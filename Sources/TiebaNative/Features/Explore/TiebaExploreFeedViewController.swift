@@ -64,6 +64,7 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
   var hasMore = false
   /// 数据代际：reload 重拉首屏时自增。在飞的翻页回包若代际已变就整包丢弃，
   /// 否则「触底翻页中下拉刷新」会把旧页 items 追加到新首屏之后（分页竞态）。
+  var feedOwner = TiebaBackgroundSnapshot.shared.uid
   var loadGeneration = 0
   var isLoading = false
   var isLoadingMore = false
@@ -162,6 +163,24 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
   /// 用户口径：列表不因聚焦自动刷新、更不该让人丢阅读位置；新数据只由显式动作拉
   /// （下拉刷新、底栏重选、错误页重试）。这里只做零网络的本地回推。
   func handleFocus() {
+    let owner = TiebaBackgroundSnapshot.shared.uid
+    if owner != feedOwner {
+      feedOwner = owner
+      loadGeneration &+= 1
+      items = []
+      expandedIds.removeAll()
+      likeMirror.removeAll()
+      isLoading = false
+      isLoadingMore = false
+      hasMore = false
+      pageTag = ""
+      page = 1
+      if isViewLoaded {
+        publishFresh()
+        reload()
+      }
+      return
+    }
     guard segment.requiresLogin == false || isLoggedIn else { return }
     // 偏好（字号/隐藏媒体/时间格式/屏蔽词）可能已变：行指纹变了才整页重测。
     republishIfPreferencesChanged()

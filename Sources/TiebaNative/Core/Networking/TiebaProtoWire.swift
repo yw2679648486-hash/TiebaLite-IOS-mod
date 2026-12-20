@@ -221,6 +221,7 @@ enum TiebaProtoChannel {
     path: String,
     cmd: String,
     coalescingKey: String? = nil,
+    allowRetry: Bool = true,
     build: ([UInt8]) throws -> [UInt8]
   ) async throws -> Data {
     let commonBytes = [UInt8](try TiebaForumAPI.commonRequest().serializedData())
@@ -228,7 +229,8 @@ enum TiebaProtoChannel {
     return try await TiebaForumAPI.protoPost(
       path: path,
       cmd: cmd,
-      coalescingKey: coalescingKey
+      coalescingKey: coalescingKey,
+      allowRetry: allowRetry
     ) { _ in
       TiebaRawProtoMessage(payload: Data(payload))
     }

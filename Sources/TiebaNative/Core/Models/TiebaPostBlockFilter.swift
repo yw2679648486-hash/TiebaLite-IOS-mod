@@ -16,7 +16,10 @@ struct TiebaPostBlockFilter: Sendable {
   /// 整页测量里是 O(行 × 段 × 词 × 长度)；合成一条后与词数无关（实测 20 词 11.5ms → 0.41ms/64 行）。
   var whitelistLiterals: NSRegularExpression?
   var blacklistLiterals: NSRegularExpression?
-  var users: [(uid: String, name: String)] = []
+  private(set) var users: [(uid: String, name: String)] = []
+  private var ids = Set<String>()
+  private var fallbackNames = Set<String>()
+  private var names = Set<String>()
 
   /// 词表为空（正则词与字面量都没有）⇒ 调用方可早退，省掉一次正则扫描。
   /// [算法审查 40 §4.E] Explore 页与消息页收敛到本类型后，用它替代原来各自的 `words.isEmpty`。
@@ -41,6 +44,11 @@ struct TiebaPostBlockFilter: Sendable {
       stored.filter { $0.isRegex != true && !$0.isWhitelist }.map(\.keyword)
     )
     filter.users = TiebaBlockStore.users().map { ($0.uid, $0.username ?? "") }
+    for user in filter.users {
+      if !user.name.isEmpty { filter.names.insert(user.name) }
+      if !user.uid.isEmpty && user.uid != "0" { filter.ids.insert(user.uid) }
+      else if !user.name.isEmpty { filter.fallbackNames.insert(user.name) }
+    }
     return filter
   }
 
@@ -59,9 +67,20 @@ struct TiebaPostBlockFilter: Sendable {
   }
 
   func isUserBlocked(uid: String, name: String) -> Bool {
-    users.contains { rule in
-      if !uid.isEmpty, uid != "0", !rule.uid.isEmpty, rule.uid != "0" { return rule.uid == uid }
-      return !name.isEmpty && rule.name == name
+    if uid.isEmpty || uid == "0" { return names.contains(name) }
+    return ids.contains(uid) || fallbackNames.contains(name)
+  }
+
+  func sanitized(_ raw: TiebaThreadPost) -> TiebaThreadPost {
+    guard !users.isEmpty else { return raw }
+    var post = raw
+    if isUserBlocked(uid: raw.authorId, name: raw.authorName) {
+      post.content = [.text("已屏蔽此用户")]
+      post.poll = nil
+      post.subPosts = []
+    } else if !raw.subPosts.isEmpty {
+      post.subPosts.removeAll { isUserBlocked(uid: $0.authorId, name: $0.authorName) }
     }
+    return post
   }
 }

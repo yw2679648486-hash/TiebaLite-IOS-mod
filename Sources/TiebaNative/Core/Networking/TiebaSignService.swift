@@ -110,6 +110,7 @@ final class TiebaSignService {
       TiebaAppHooks.showSignToast("未登录或登录信息已过期，请重新登录", on: presenter)
       return
     }
+    let signingUID = snapshot.uid
     isSigning = true
     cancelRequested = false
     lastError = nil
@@ -132,6 +133,7 @@ final class TiebaSignService {
       var signedIds: [String] = []
       do {
         let forums = try await TiebaFollowedForums.fetchAll(force: true)
+        guard snapshot.uid == signingUID else { throw CancellationError() }
         let targets = forums.filter { !$0.isSign }
         guard !targets.isEmpty else {
           // 成长签到（F-C）：吧签与成长任务互相独立，即使全部吧都已签也补一次；
@@ -161,6 +163,7 @@ final class TiebaSignService {
           var handled = Set<String>()
           var offset = 0
           while offset < targets.count, !cancelRequested {
+            guard snapshot.uid == signingUID else { throw CancellationError() }
             let chunk = Array(targets[offset..<min(offset + chunkSize, targets.count)])
             for forum in chunk {
               if let index = progressItems.firstIndex(where: { $0.forumId == forum.forumId }) {
@@ -196,6 +199,7 @@ final class TiebaSignService {
         let failAutoStop = TiebaPreferenceSnapshot.bool("failAutoStop", default: true)
         let slow = TiebaPreferenceSnapshot.bool("slowSignMode", default: false)
         for (index, forum) in remaining.enumerated() {
+          guard snapshot.uid == signingUID else { throw CancellationError() }
           if cancelRequested { break }
           if let itemIndex = progressItems.firstIndex(where: { $0.forumId == forum.forumId }) {
             progressItems[itemIndex].status = "signing"
@@ -231,6 +235,7 @@ final class TiebaSignService {
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
           }
         }
+        guard snapshot.uid == signingUID else { throw CancellationError() }
         TiebaFollowedForums.markSigned(signedIds)
         // 成长签到（F-C）：普通签到成功后再补 sign_growth；失败静默、不回滚已签结果。
         let growthDone = success > 0 ? await performGrowthSign() : false

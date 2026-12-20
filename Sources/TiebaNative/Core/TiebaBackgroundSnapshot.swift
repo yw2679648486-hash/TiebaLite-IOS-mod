@@ -81,6 +81,18 @@ final class TiebaBackgroundSnapshot: Sendable {
     set { state.withLock { $0.forumNames = newValue } }
   }
 
+  func updateForums(owner: String, ids: [String], names: [String]) {
+    persistLock.withLock { _ in
+      let changed = state.withLock { value -> Bool in
+        guard value.uid == owner, value.forumIds != ids || value.forumNames != names else { return false }
+        value.forumIds = ids
+        value.forumNames = names
+        return true
+      }
+      if changed { writeCurrentSnapshotLocked() }
+    }
+  }
+
   func save(_ payload: [String: Any]) {
     // 先在锁外把 JSON 解成值，再一次性替换整份 State：锁窗口只有赋值，没有解析。
     var next = State()

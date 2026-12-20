@@ -137,7 +137,8 @@ enum TiebaAccountSyncAPI {
     let data = try await TiebaProtoChannel.post(
       path: "/c/c/user/setUserBlack",
       cmd: "309697",
-      coalescingKey: nil
+      coalescingKey: nil,
+      allowRetry: false
     ) { common in
       // PermissionList：1=允许、2=禁止（aiotieba：btype 含该位则允许）。
       var permList: [UInt8] = []

@@ -631,7 +631,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       !previousIds.isEmpty
       && source.count >= previousIds.count
       && zip(source, previousIds).allSatisfy { $0.id == $1 }
-    let parentPost = floorPost
+    let rawParent = floorPost
     let authorId = threadAuthorId
     let forum = forumName
     let preferences = TiebaPostPreferences.load()
@@ -640,6 +640,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     let accountUid = TiebaBackgroundSnapshot.shared.uid
     let hideBlocked = TiebaPreferenceSnapshot.bool("hideBlockedContent", default: false)
     let shouldStickToTop = list.isHidden || list.isAtTop
+    let parentPost = rawParent.map { blockFilter.sanitized($0) }
     let existingParent = parentModel
     // E6：父楼展开态是用户选择，跨「宽度/主题重建」保留（重建判据只看 id/宽度）。
     let contextExpanded = parentContextExpanded
@@ -650,14 +651,15 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       let rebuildParent =
         parentPost == nil
         || existingParent == nil
+        || existingParent?.post.plainText != parentPost?.plainText
         || (existingParent?.containerWidth == width) == false
         || (existingParent?.post.id == parentPost?.id) == false
       var models: [TiebaPostRowModel] = []
       var kept: [TiebaThreadPost] = []
       var identities: [TiebaRowDiff.Entry.Identity] = []
       for post in source {
+        if blockFilter.isUserBlocked(uid: post.authorId, name: post.authorName) { continue }
         if hideBlocked {
-          if blockFilter.isUserBlocked(uid: post.authorId, name: post.authorName) { continue }
           if blockFilter.isContentBlocked(post.plainText) { continue }
         }
         models.append(TiebaPostRowModel(

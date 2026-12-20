@@ -17,18 +17,22 @@ extension TiebaExploreFeedViewController {
       return
     }
     loadGeneration += 1
+    let generation = loadGeneration
+    let uid = feedOwner
     isLoading = true
     if items.isEmpty { showState(.loading) }
     Task { @MainActor in
       defer {
-        isLoading = false
-        isUserRefresh = false
-        list.endRefreshing()
+        if generation == loadGeneration {
+          isLoading = false
+          isUserRefresh = false
+          list.endRefreshing()
+        }
       }
-      let uid = TiebaBackgroundSnapshot.shared.uid
+      guard uid == TiebaBackgroundSnapshot.shared.uid, generation == loadGeneration else { return }
       do {
         let result = try await fetch(page: 1)
-        guard uid == TiebaBackgroundSnapshot.shared.uid else { return }
+        guard generation == loadGeneration, uid == TiebaBackgroundSnapshot.shared.uid else { return }
         pageTag = result.pageTag
         if segment == .followedForums {
           // 「关注吧」刷新只返回新帖/有新回复的帖（同 Android）：新的顶到最前，
@@ -36,7 +40,11 @@ extension TiebaExploreFeedViewController {
           let kept = TiebaFeedFilter.visible(
             items.filter { result.forums.contains($0.forumName) },
             filterAds: TiebaPreferenceSnapshot.bool("filterAdThreads", default: true))
-          items = (result.items + kept).uniqueThreads()
+          if list.isAtTop {
+            items = (result.items + kept).uniqueThreads()
+          } else {
+            items = (kept + result.items).uniqueThreads()
+          }
           if result.failures > 0 {
             TiebaStatusPill.shared.show(message: "部分吧加载失败，下拉重试", style: .info)
           } else if result.items.isEmpty, !kept.isEmpty {
@@ -50,7 +58,8 @@ extension TiebaExploreFeedViewController {
         lastLoadedAt = Date()
         isLoadingMore = false
         TiebaFeedAPI.saveSnapshot(items, segment: segment.rawValue)
-        publishFresh()
+        if segment == .followedForums && !list.isAtTop { publishInPlace() }
+        else { publishFresh() }
         if items.isEmpty {
           cancelPendingTopAnchorRefresh()
           showState(emptyState, animated: true)
@@ -60,6 +69,7 @@ extension TiebaExploreFeedViewController {
         }
         if isUserRefresh { TiebaSceneHaptics.fire("action-success") }
       } catch {
+        guard generation == loadGeneration, uid == TiebaBackgroundSnapshot.shared.uid else { return }
         cancelPendingTopAnchorRefresh()
         if items.isEmpty {
           showState(.error(message: error.localizedDescription), animated: true)
@@ -72,7 +82,7 @@ extension TiebaExploreFeedViewController {
   }
 
   func loadMore() {
-    guard hasMore, !isLoading, !isLoadingMore, page > 1 else { return }
+    guard feedOwner == TiebaBackgroundSnapshot.shared.uid, hasMore, !isLoading, !isLoadingMore, page > 1 else { return }
     isLoadingMore = true
     list.footerState = .loading
     let generation = loadGeneration
@@ -80,11 +90,9 @@ extension TiebaExploreFeedViewController {
     Task { @MainActor in
       var didFail = false
       defer {
-        isLoadingMore = false
         if generation == loadGeneration {
+          isLoadingMore = false
           list.footerState = didFail ? .retry : (hasMore ? .more : .none)
-        } else {
-          list.footerState = hasMore ? .more : .none
         }
       }
       do {
@@ -137,7 +145,19 @@ extension TiebaExploreFeedViewController {
       result.pageTag = page1.pageTag
     case .followedForums:
       guard isLoggedIn else { return result }
-      let feed = try await followedFeed.fetch(refresh: page == 1, previous: items)
+      let generation = loadGeneration
+      let owner = TiebaBackgroundSnapshot.shared.uid
+      let mode = TiebaPreferences.string("followedFeedOrder",
+        allowed: ["balanced", "reply", "new", "level"], default: "balanced")
+      let feed = try await followedFeed.fetch(refresh: page == 1, previous: items,
+        mode: mode, manual: isUserRefresh) { [weak self] rows, names in
+        guard let self, generation == self.loadGeneration, owner == TiebaBackgroundSnapshot.shared.uid,
+              self.items.isEmpty || self.list.isAtTop else { return }
+        let kept = self.items.filter { names.contains($0.forumName) }
+        self.items = (rows + kept).uniqueThreads()
+        self.publishInPlace()
+        self.showList()
+      }
       result.forums = feed.forums
       result.failures = feed.failures
       result.items = TiebaFeedFilter.visible(feed.items, filterAds: filterAds)
@@ -167,10 +187,7 @@ extension TiebaExploreFeedViewController {
   func republishIfPreferencesChanged() {
     guard !items.isEmpty else { return }
     let oldCount = items.count
-    let filter = TiebaPostBlockFilter.load()
-    if !filter.users.isEmpty {
-      items.removeAll { filter.isUserBlocked(uid: $0.authorId, name: $0.authorName) }
-    }
+    items = TiebaFeedFilter.visible(items, filterAds: TiebaPreferenceSnapshot.bool("filterAdThreads", default: true))
     guard items.count != oldCount || rowSignature() != lastRowSignature else { return }
     publishFresh()
     if items.isEmpty { showState(emptyState) }

@@ -562,8 +562,10 @@ final class TiebaTopicViewController: UIViewController, TiebaNativeScreen {
 
   private func visibleThreads(_ threads: [TiebaTypedFeedItem]) -> [TiebaTypedFeedItem] {
     let filter = TiebaPostBlockFilter.load()
-    guard !filter.isEmpty || !filter.users.isEmpty else { return threads }
+    let blockVideo = TiebaPreferenceSnapshot.bool("blockVideo", default: false)
+    guard blockVideo || !filter.isEmpty || !filter.users.isEmpty else { return threads }
     return threads.filter { item in
+      if blockVideo && item.isVideo { return false }
       if !filter.isEmpty {
         if filter.isContentBlocked("\(item.title) \(item.abstractText)") { return false }
       }

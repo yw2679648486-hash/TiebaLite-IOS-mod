@@ -15,7 +15,8 @@ extension TiebaExploreFeedViewController {
     case .reachEnd, .footerTap:
       loadMore()
     case .visibleRangeChange(let start, let end, _):
-      let ids = (start..<min(end, items.count)).compactMap { index -> String? in
+      guard items.indices.contains(start), end >= start else { return }
+      let ids = (start...min(end, items.count - 1)).prefix(2).compactMap { index -> String? in
         let id = items[index].id
         return id.isEmpty ? nil : id
       }

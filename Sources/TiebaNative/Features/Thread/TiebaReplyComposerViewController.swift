@@ -7,6 +7,7 @@
 // 发送走 TiebaReplyAPI.addPost，成功后收起 sheet 并回调宿主刷新；失败留在 sheet 里。
 // 楼中楼里回复某条子回复时，正文按官方格式加前缀「回复 #(reply, portrait, 名字) :」。
 import UIKit
+import ImageIO
 
 final class TiebaReplyComposerViewController: UIViewController, UITextViewDelegate {
   struct Target: Sendable {
@@ -48,17 +49,40 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   }()
   private var isSending = false
   private var showingEmoticons = false
-  /// 已选图片（缓存目录里的 JPEG file:// URL）。
+  /// 已选图片由当前账号的本地草稿持有。
   private var images: [URL] = []
 
   /// 同一回复对象的未发送草稿（关掉 sheet 再打开不丢字）。
   private let author = TiebaBackgroundSnapshot.shared.uid
-  private struct Draft {
+  private struct Draft: Codable {
     let text: String
-    let images: [URL]
+    let images: [String]
     let receipt: TiebaReplyResult?
   }
-  private static var drafts: [String: Draft] = [:]
+  private var autosave: Task<Void, Never>?
+  private var thumbnails: [URL: UIView] = [:]
+  private var picking = false
+  private var draftFile: URL {
+    let name = Data(draftKey.utf8).base64EncodedString().replacingOccurrences(of: "/", with: "_")
+    return TiebaPhotoPicker.draftDirectory.appendingPathComponent(name + ".json")
+  }
+
+  private func saveDraft() {
+    autosave?.cancel()
+    guard !completed, !author.isEmpty else { return }
+    if trimmedText.isEmpty && images.isEmpty && receipt == nil {
+      try? FileManager.default.removeItem(at: draftFile)
+      return
+    }
+    let draft = Draft(text: textView.text ?? "", images: images.map(\.lastPathComponent), receipt: receipt)
+    do {
+      try JSONEncoder().encode(draft).write(to: draftFile, options: [.atomic, .completeFileProtection])
+    } catch {
+      TiebaStatusPill.shared.show(message: "草稿保存失败，请勿关闭编辑器", style: .error)
+    }
+  }
+
+  @objc private func saveBeforeBackground() { saveDraft() }
   private var receipt: TiebaReplyResult?
   private var completed = false
   private var draftKey: String {
@@ -116,9 +140,18 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     textView.layer.cornerCurve = .continuous
     textView.textContainerInset = UIEdgeInsets(top: 12, left: 8, bottom: 12, right: 8)
     textView.delegate = self
-    let draft = Self.drafts[draftKey]
+    NotificationCenter.default.addObserver(self, selector: #selector(saveBeforeBackground),
+      name: UIApplication.willResignActiveNotification, object: nil)
+    let draft = try? JSONDecoder().decode(Draft.self, from: Data(contentsOf: draftFile))
     textView.text = draft?.text ?? ""
-    images = draft?.images ?? []
+    images = (draft?.images ?? []).compactMap { name -> URL? in
+      guard name.hasPrefix("reply_"), name.hasSuffix(".jpg"), !name.contains("/") else { return nil }
+      let url = TiebaPhotoPicker.draftDirectory.appendingPathComponent(name)
+      return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+    if let draft, images.count != draft.images.count {
+      TiebaStatusPill.shared.show(message: "部分草稿图片已丢失，请检查后再发送", style: .info)
+    }
     receipt = draft?.receipt
 
     placeholderLabel.text = "说点什么…"
@@ -215,12 +248,17 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   override func viewWillDisappear(_ animated: Bool) {
     super.viewWillDisappear(animated)
     if !completed {
-      Self.drafts[draftKey] = Draft(text: textView.text ?? "", images: images, receipt: receipt)
+      saveDraft()
     }
   }
 
   func textViewDidChange(_ textView: UITextView) {
     updateState()
+    autosave?.cancel()
+    autosave = Task { @MainActor [weak self] in
+      do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+      self?.saveDraft()
+    }
   }
 
   private var trimmedText: String {
@@ -231,14 +269,14 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     placeholderLabel.isHidden = textView.text.isEmpty == false
     let hasContent = trimmedText.isEmpty == false || images.isEmpty == false
     sendButton.setTitle(receipt == nil ? "发送" : "重新核对", for: .normal)
-    sendButton.isEnabled = (hasContent || receipt != nil) && !isSending
+    sendButton.isEnabled = !picking && (hasContent || receipt != nil) && !isSending
     sendButton.alpha = isSending ? 0 : 1
     textView.isEditable = !isSending && receipt == nil
-    cancelButton.isEnabled = isSending == false
+    cancelButton.isEnabled = !picking && !isSending
     imageStrip.isUserInteractionEnabled = !isSending && receipt == nil
     emoticonButton.isEnabled = !isSending && receipt == nil
-    imageButton.isEnabled = receipt == nil && isSending == false && images.count < Self.maxImages
-    isModalInPresentation = isSending || hasContent
+    imageButton.isEnabled = !picking && receipt == nil && isSending == false && images.count < Self.maxImages
+    isModalInPresentation = picking || isSending || hasContent
     if isSending == false {
       statusLabel.text = receipt != nil ? "待核对，未重发" : (images.isEmpty ? nil : "\(images.count)/\(Self.maxImages) 张图片")
     }
@@ -268,12 +306,21 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   @objc private func handleAddImage() {
     guard allowsImages, images.count < Self.maxImages, isSending == false else { return }
-    TiebaPhotoPicker.presentSingleImage { [weak self] result in
-      guard let self else { return }
+    picking = true
+    updateState()
+    TiebaPhotoPicker.presentImages(limit: Self.maxImages - images.count) { [weak self] result in
+      guard let self else {
+        if case .success(let urls) = result {
+          for url in urls { try? FileManager.default.removeItem(at: url) }
+        }
+        return
+      }
+      self.picking = false
+      defer { self.updateState() }
       switch result {
-      case .success(let uri):
-        guard uri.isEmpty == false, let url = URL(string: uri) else { return }
-        self.images.append(url)
+      case .success(let urls):
+        self.images.append(contentsOf: urls)
+        self.saveDraft()
         self.reloadImageStrip()
         self.updateState()
       case .failure(let error):
@@ -289,7 +336,10 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       subview.removeFromSuperview()
     }
     for (index, url) in images.enumerated() {
-      imageStack.addArrangedSubview(makeThumbnail(url: url, index: index))
+      let thumbnail = thumbnails[url] ?? makeThumbnail(url: url, index: index)
+      thumbnails[url] = thumbnail
+      for case let button as UIButton in thumbnail.subviews { button.tag = index }
+      imageStack.addArrangedSubview(thumbnail)
     }
     imageStripHeight?.constant = images.isEmpty ? 0 : 72
   }
@@ -305,9 +355,18 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     imageView.backgroundColor = .secondarySystemBackground
     imageView.translatesAutoresizingMaskIntoConstraints = false
     let side: CGFloat = 64
-    if let data = try? Data(contentsOf: url),
-       let image = UIImage(data: data)?.preparingThumbnail(of: CGSize(width: side * 3, height: side * 3)) {
-      imageView.image = image
+    Task { @MainActor [weak imageView] in
+      let data = await Task.detached(priority: .userInitiated) { () -> Data? in
+        let options: [CFString: Any] = [
+          kCGImageSourceCreateThumbnailFromImageAlways: true,
+          kCGImageSourceCreateThumbnailWithTransform: true,
+          kCGImageSourceThumbnailMaxPixelSize: 192
+        ]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg).jpegData(compressionQuality: 0.88)
+      }.value
+      if let data { imageView?.image = UIImage(data: data) }
     }
     let remove = UIButton(type: .system)
     remove.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
@@ -336,7 +395,10 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   @objc private func handleRemoveImage(_ sender: UIButton) {
     guard isSending == false, images.indices.contains(sender.tag) else { return }
-    images.remove(at: sender.tag)
+    let removed = images.remove(at: sender.tag)
+    thumbnails[removed] = nil
+    saveDraft()
+    try? FileManager.default.removeItem(at: removed)
     reloadImageStrip()
     updateState()
   }
@@ -361,6 +423,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   private func verify(_ result: TiebaReplyResult) async {
     receipt = result
+    saveDraft()
     statusLabel.text = "正在核对回复…"
     let outcome = await TiebaReplyAPI.check(result, author: author, parent: target.postId, forum: target.forumId)
     spinner.stopAnimating()
@@ -377,6 +440,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       })
       alert.addAction(UIAlertAction(title: "放弃核对，继续编辑", style: .destructive) { [weak self] _ in
         self?.receipt = nil
+        self?.saveDraft()
         self?.updateState()
         self?.textView.becomeFirstResponder()
       })
@@ -384,18 +448,21 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       return
     }
     completed = true
-    Self.drafts[draftKey] = nil
+    autosave?.cancel()
+    try? FileManager.default.removeItem(at: draftFile)
+    for image in images { try? FileManager.default.removeItem(at: image) }
     TiebaSceneHaptics.fire("action-success")
     dismiss(animated: true) { [self] in self.onSuccess(outcome) }
   }
 
   @objc private func handleSend() {
     let text = trimmedText
-    guard !isSending, !text.isEmpty || !images.isEmpty || receipt != nil else { return }
+    guard !picking, !isSending, !text.isEmpty || !images.isEmpty || receipt != nil else { return }
     guard !author.isEmpty, author == TiebaBackgroundSnapshot.shared.uid else {
       statusLabel.text = "登录状态已变，请重新打开"
       return
     }
+    saveDraft()
     isSending = true
     spinner.startAnimating()
     updateState()
@@ -420,6 +487,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
         var tokens: [String] = []
         for (index, url) in pending.enumerated() {
           self.statusLabel.text = "正在上传图片 \(index + 1)/\(pending.count)…"
+          guard self.author == TiebaBackgroundSnapshot.shared.uid else { throw CancellationError() }
           let uploaded = try await TiebaImageUploadAPI.upload(
             fileURL: url, forumName: target.forumName, watermarkType: watermark)
           tokens.append(uploaded.contentToken)

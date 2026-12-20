@@ -11,7 +11,7 @@
 //  - 楼中楼回复某条子回复：再带 sub_post_id，post_from 不发。
 import Foundation
 
-struct TiebaReplyResult: Sendable {
+struct TiebaReplyResult: Sendable, Codable {
   let threadId: String
   let postId: String
   /// 服务端提示（如经验 +N），可能为空。

@@ -7,8 +7,9 @@ enum TiebaFeedFilter {
     let filter = TiebaPostBlockFilter.load()
     let filterDeleted = TiebaPreferenceSnapshot.bool("filterDeletedThreads", default: true)
     let filterReply = TiebaPreferenceSnapshot.bool("filterReplyFeedCards", default: true)
+    let blockVideo = TiebaPreferenceSnapshot.bool("blockVideo", default: false)
     return items.filter { item in
-      isVisible(item, filterAds: filterAds, filterDeleted: filterDeleted, filterReply: filterReply, filter: filter)
+      isVisible(item, filterAds: filterAds, filterDeleted: filterDeleted, filterReply: filterReply, blockVideo: blockVideo, filter: filter)
     }
   }
 
@@ -17,8 +18,10 @@ enum TiebaFeedFilter {
     filterAds: Bool,
     filterDeleted: Bool = TiebaPreferenceSnapshot.bool("filterDeletedThreads", default: true),
     filterReply: Bool = TiebaPreferenceSnapshot.bool("filterReplyFeedCards", default: true),
+    blockVideo: Bool = TiebaPreferenceSnapshot.bool("blockVideo", default: false),
     filter: TiebaPostBlockFilter = TiebaPostBlockFilter.load()
   ) -> Bool {
+    if blockVideo && item.isVideo { return false }
     if filterAds, item.isAd { return false }
     if filterDeleted, (item.isDeleted || item.originThread?.isDeleted == true) { return false }
     if filterReply, (item.title.hasPrefix("回复：") || item.title.hasPrefix("回复:")) { return false }

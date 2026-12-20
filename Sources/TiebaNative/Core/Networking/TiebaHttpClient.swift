@@ -456,8 +456,8 @@ final class TiebaHttpClient: @unchecked Sendable {
   ) -> TiebaRequestKey? {
     // body stream 无法在不消费流的前提下做稳定哈希；这类请求不参与合并。
     guard request.httpBodyStream == nil else { return nil }
-    // 顺序无关的零分配头哈希：每对 (lowercased key, value) 独立 FNV-1a 后做加/异或混合，
-    // 省掉每条请求上的全量数组分配、排序与字符串拼接。Cookie/Authorization 仍全量参与。
+    // 每个字段独立混合，再分别累加与异或，避免字典遍历顺序影响结果。
+    var headersXor: UInt64 = 0
     var headersDigest: UInt64 = 0x9e37_79b9_7f4a_7c15
     if let headers = request.allHTTPHeaderFields {
       for (key, value) in headers {
@@ -477,9 +477,10 @@ final class TiebaHttpClient: @unchecked Sendable {
         pairHash &*= 0x94d0_49bb_1331_11eb
         pairHash ^= pairHash >> 31
         headersDigest &+= pairHash
-        headersDigest ^= (pairHash << 13) | (pairHash >> 51)
+        headersXor ^= (pairHash << 13) | (pairHash >> 51)
       }
     }
+    headersDigest ^= headersXor
     // 显式业务键优先：commonRequest 每次都写毫秒时间戳/firstInstallTime 等
     // 不稳定字段，body 哈希必不同 → 在途合并率 0（perf.txt: 4 个时间戳）。
     // 这里只要求 headers 一致（含账号 Cookie），body 的不稳定字段不参与比较。

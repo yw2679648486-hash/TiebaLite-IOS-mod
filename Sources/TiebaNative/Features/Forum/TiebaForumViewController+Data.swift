@@ -214,7 +214,9 @@ extension TiebaForumViewController {
     var inputs: [TiebaTypedFeedRowInput] = []
     inputs.reserveCapacity(buckets[currentTab].count + 4)
 
+    let blockVideo = TiebaPreferenceSnapshot.bool("blockVideo", default: false)
     @inline(__always) func appendIfVisible(_ thread: TiebaTypedFeedItem, timeType: String) {
+      if blockVideo && thread.isVideo { return }
       if !blockFilter.isEmpty {
         let text = "\(thread.title) \(thread.abstractText)"
         if blockFilter.isContentBlocked(text) { return }

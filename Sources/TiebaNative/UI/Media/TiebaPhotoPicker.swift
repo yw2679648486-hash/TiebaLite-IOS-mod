@@ -21,6 +21,8 @@
 // onMain 收束）；结果经 completion 回主线程（续体 resume 线程无关，统一走
 // 主线程便于推理）。
 import PhotosUI
+import ImageIO
+import UniformTypeIdentifiers
 import UIKit
 
 enum TiebaPhotoPickerError: LocalizedError {
@@ -43,17 +45,14 @@ enum TiebaPhotoPickerError: LocalizedError {
   }
 }
 
-/// PHPicker 的 delegate（UIKit 弱持有 delegate，展示期间必须由 TiebaPhotoPicker
-/// 强持有）。@unchecked Sendable：与 TiebaAudioPlayerBox 同款声明——纪律是
-/// "只碰自己的状态"，completion 本身是 Sendable 的。
-final class TiebaPhotoPickerDelegate: NSObject, PHPickerViewControllerDelegate, @unchecked Sendable {
-  /// 结果回调：String = 缓存目录里的 JPEG file:// uri；取消 = 空串（正常路径）。
-  /// `@MainActor @Sendable`：delegate 回调线程不确定（loadObject 的完成回调在
-  /// 任意队列），统一回主线程调用（与 TiebaPhotoBrowser 的 writeToPhotoLibrary
-  /// 同一约定）。
-  private var completion: (@MainActor @Sendable (Result<String, Error>) -> Void)?
+/// 按选择顺序串行处理，避免同时解码多张原图。
+@MainActor
+final class TiebaPhotoPickerDelegate: NSObject, PHPickerViewControllerDelegate {
+  private var completion: (@MainActor @Sendable (Result<[URL], Error>) -> Void)?
+  private let reply: Bool
 
-  init(completion: @escaping @MainActor @Sendable (Result<String, Error>) -> Void) {
+  init(reply: Bool, completion: @escaping @MainActor @Sendable (Result<[URL], Error>) -> Void) {
+    self.reply = reply
     self.completion = completion
   }
 
@@ -61,33 +60,47 @@ final class TiebaPhotoPickerDelegate: NSObject, PHPickerViewControllerDelegate, 
     picker.dismiss(animated: true)
     guard let completion else { return }
     self.completion = nil
-    guard let provider = results.first?.itemProvider else {
-      // 空结果 = 用户取消/下滑关闭（PHPicker 的取消语义）：不是错误。
-      DispatchQueue.main.async { completion(.success("")) }
-      return
-    }
-    provider.loadObject(ofClass: UIImage.self) { object, error in
-      guard let image = object as? UIImage else {
-        DispatchQueue.main.async {
-          completion(.failure(error ?? TiebaPhotoPickerError.loadFailed))
-        }
-        return
-      }
-      // 转码 + 落盘留在回调线程（JPEG 编码是纯 CPU 活），只把结果送回主线程。
-      // Data/URL 都是 Sendable，跨线程的只有结果值。
-      let result: Result<String, Error>
+    Task { @MainActor in
+      var saved = [URL]()
       do {
-        guard let data = image.jpegData(compressionQuality: 0.9) else {
-          throw TiebaPhotoPickerError.encodeFailed
+        for result in results {
+          let url = TiebaPhotoPicker.outputURL(reply: reply)
+          try await Self.convert(result.itemProvider, to: url)
+          saved.append(url)
         }
-        let url = TiebaPhotoPicker.outputURL()
-        try data.write(to: url, options: .atomic)
-        result = .success(url.absoluteString)
+        completion(.success(saved))
       } catch {
-        result = .failure(error)
+        for url in saved { try? FileManager.default.removeItem(at: url) }
+        completion(.failure(error))
       }
-      DispatchQueue.main.async {
-        completion(result)
+    }
+  }
+
+  private static func convert(_ provider: NSItemProvider, to url: URL) async throws {
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+      provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { @Sendable file, error in
+        guard let file else {
+          continuation.resume(throwing: error ?? TiebaPhotoPickerError.loadFailed)
+          return
+        }
+        do {
+          try autoreleasepool {
+            let options: [CFString: Any] = [
+              kCGImageSourceCreateThumbnailFromImageAlways: true,
+              kCGImageSourceCreateThumbnailWithTransform: true,
+              kCGImageSourceThumbnailMaxPixelSize: 4096
+            ]
+            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+                  let data = UIImage(cgImage: image).jpegData(compressionQuality: 0.9) else {
+              throw TiebaPhotoPickerError.encodeFailed
+            }
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+          }
+          continuation.resume()
+        } catch {
+          continuation.resume(throwing: error)
+        }
       }
     }
   }
@@ -106,6 +119,14 @@ enum TiebaPhotoPicker {
   static func presentSingleImage(
     completion: @escaping @MainActor @Sendable (Result<String, Error>) -> Void
   ) {
+    presentImages(limit: 1, reply: false) { result in
+      completion(result.map { $0.first?.absoluteString ?? "" })
+    }
+  }
+
+  static func presentImages(limit: Int, reply: Bool = true,
+    completion: @escaping @MainActor @Sendable (Result<[URL], Error>) -> Void
+  ) {
     guard activeDelegate == nil else {
       completion(.failure(TiebaPhotoPickerError.alreadyPresenting))
       return
@@ -118,12 +139,13 @@ enum TiebaPhotoPicker {
     // identifier；传 .shared() 才会把 app 与相册读取权限绑在一起。
     var configuration = PHPickerConfiguration()
     configuration.filter = .images
-    configuration.selectionLimit = 1
+    configuration.selectionLimit = max(1, limit)
+    if limit > 1 { configuration.selection = .ordered }
     // .current：系统不做格式转换，转码统一在落盘时做（见文件头）。
     configuration.preferredAssetRepresentationMode = .current
 
     let picker = PHPickerViewController(configuration: configuration)
-    let delegate = TiebaPhotoPickerDelegate { result in
+    let delegate = TiebaPhotoPickerDelegate(reply: reply) { result in
       // 延后一拍释放 delegate：这个回调还在 delegate 的方法栈上，立即置 nil
       // 会在执行中释放 self。activeDelegate 是静态强引用，晚一拍清无副作用。
       // 延后一拍释放 delegate（这个回调还在 delegate 的方法栈上）：Task 落到下一个主 actor 轮次。
@@ -135,11 +157,17 @@ enum TiebaPhotoPicker {
     host.present(picker, animated: true)
   }
 
-  /// 输出路径：缓存目录 portrait_<毫秒>.jpg。上传成功后即可被系统回收，不进
-  /// 文档目录（旧实现直接用相册 localUri，本仓改为落一份上传副本）。
-  /// nonisolated：PHPicker 的解码回调在任意队列（见 delegate 注释），这里只拼缓存目录路径。
-  nonisolated static func outputURL() -> URL {
-    TiebaFileSystem.cacheDirectory
-      .appendingPathComponent("portrait_\(Int(Date().timeIntervalSince1970 * 1000)).jpg")
+  static let draftDirectory: URL = {
+    var folder = URL.applicationSupportDirectory.appendingPathComponent("ReplyDrafts", isDirectory: true)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? folder.setResourceValues(values)
+    return folder
+  }()
+
+  static func outputURL(reply: Bool) -> URL {
+    let directory = reply ? draftDirectory : TiebaFileSystem.cacheDirectory
+    return directory.appendingPathComponent("\(reply ? "reply" : "portrait")_\(UUID().uuidString).jpg")
   }
 }

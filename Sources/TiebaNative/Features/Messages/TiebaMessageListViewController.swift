@@ -127,7 +127,34 @@ final class TiebaMessageListViewController: UIViewController {
   }
 
   /// 首次加载 / 段切回前台时补拉。
+  private var accountID = TiebaBackgroundSnapshot.shared.uid
+  private var initialRequest: Task<Void, Never>?
+  private var moreRequest: Task<Void, Never>?
+
+  func resetAccountIfNeeded() {
+    let uid = TiebaBackgroundSnapshot.shared.uid
+    guard uid != accountID else { return }
+    accountID = uid
+    listGeneration &+= 1
+    initialRequest?.cancel()
+    moreRequest?.cancel()
+    items.removeAll()
+    visibleItems.removeAll()
+    isLoading = false
+    isLoadingMore = false
+    isUserRefresh = false
+    reloadRequested = false
+    hasMore = false
+    lastLoadedAt = .distantPast
+    if isViewLoaded {
+      list.endRefreshing()
+      publish(fresh: true)
+      showState(.loading)
+    }
+  }
+
   func loadIfNeeded() {
+    resetAccountIfNeeded()
     if items.isEmpty, !isLoading { load() }
   }
 
@@ -174,16 +201,19 @@ final class TiebaMessageListViewController: UIViewController {
     let generation = listGeneration
     if items.isEmpty { showState(.loading) }
     let target = pn
-    Task { @MainActor in
+    let owner = accountID
+    initialRequest = Task { @MainActor in
       defer {
-        isLoading = false
-        isUserRefresh = false
-        list.endRefreshing()
-        if reloadRequested { load() }
+        if generation == listGeneration {
+          isLoading = false
+          isUserRefresh = false
+          list.endRefreshing()
+          if reloadRequested { load() }
+        }
       }
       do {
         let result = try await TiebaMessageAPI.list(tab: category, pn: target)
-        guard generation == listGeneration else { return }
+        guard owner == TiebaBackgroundSnapshot.shared.uid, generation == listGeneration else { return }
         items = result.items
         hasMore = result.hasMore
         pn = target + 1
@@ -199,6 +229,7 @@ final class TiebaMessageListViewController: UIViewController {
         }
         if isUserRefresh { TiebaSceneHaptics.fire("toggle") }
       } catch {
+        guard owner == TiebaBackgroundSnapshot.shared.uid, generation == listGeneration else { return }
         if items.isEmpty {
           showState(.error(error.localizedDescription))
         } else {
@@ -220,10 +251,11 @@ final class TiebaMessageListViewController: UIViewController {
     list.footerState = .loading
     let target = pn
     let generation = listGeneration
-    Task { @MainActor in
+    let owner = accountID
+    moreRequest = Task { @MainActor in
       var didFail = false
       defer {
-        isLoadingMore = false
+        if generation == listGeneration { isLoadingMore = false }
         // 首屏在翻页期间换代（reload/刷新）时，footer 归新首屏收尾，旧代不写。
         // 翻页失败只留一颗可点的「重试」页脚（.more 态触底自动加载，无按钮）。
         if generation == listGeneration {
@@ -234,7 +266,7 @@ final class TiebaMessageListViewController: UIViewController {
         let result = try await TiebaMessageAPI.list(tab: category, pn: target)
         // 旧响应在首屏换代后才回来：整包丢弃，不改 pn、不 append（否则旧数据会被
         // 拼到新首屏后面，下一页号也会错位）。
-        guard generation == listGeneration else { return }
+        guard owner == TiebaBackgroundSnapshot.shared.uid, generation == listGeneration else { return }
         pn = target + 1
         hasMore = result.hasMore
         items.append(contentsOf: result.items)
@@ -242,6 +274,7 @@ final class TiebaMessageListViewController: UIViewController {
         // 分页同页键重推：换页键会整页重测（旧行的度量缓存全白做）。
         publish(fresh: false)
       } catch {
+        guard owner == TiebaBackgroundSnapshot.shared.uid, generation == listGeneration else { return }
         didFail = true
         TiebaStatusPill.shared.show(message: "加载失败", style: .error)
       }

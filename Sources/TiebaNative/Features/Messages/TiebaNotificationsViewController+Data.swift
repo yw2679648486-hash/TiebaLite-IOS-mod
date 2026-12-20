@@ -7,6 +7,7 @@ extension TiebaNotificationsViewController {
   // MARK: - 登录态与计数
 
   func applyLoginState() {
+    pages.forEach { $0.resetAccountIfNeeded() }
     let loggedIn = TiebaUserAPI.isLoggedIn
     stateView.isHidden = loggedIn
     // 分段已进 titleView：未登录时隐藏它（栏中间留空），登录后自动回来。
@@ -53,10 +54,12 @@ extension TiebaNotificationsViewController {
   /// 聚焦刷新未读计数（失败不重置基线——原 loadNotificationCounts 语义）。
   func refreshCounts() {
     guard TiebaUserAPI.isLoggedIn, !countsInFlight else { return }
+    let owner = TiebaBackgroundSnapshot.shared.uid
     countsInFlight = true
     Task { @MainActor in
       defer { countsInFlight = false }
       guard let counts = try? await TiebaMessageAPI.counts() else { return }
+      guard owner == TiebaBackgroundSnapshot.shared.uid else { return }
       TiebaMessageAPI.markSeen(counts: counts)
     }
   }

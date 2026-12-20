@@ -212,16 +212,18 @@ extension TiebaThreadViewController {
       var kept: [TiebaThreadPost] = []
       var identities: [TiebaRowDiff.Entry.Identity] = []
       var fingerprints: [String: String] = [:]
-      for post in source {
+      for raw in source {
+        let post = blockFilter.sanitized(raw)
         // 主贴缺失（深链落中间页/切排序）时第 0 行不能顶替成主贴：它会被渲染成主贴卡
         //（放大头像、注入标题、挂主帖工具栏）并躲过下面的 hideBlocked 过滤 —— 与 apply() 同口径。
         let isMain = mainId.map { $0 == post.id } ?? false
-        if hideBlocked, !isMain {
-          if blockFilter.isUserBlocked(uid: post.authorId, name: post.authorName) { continue }
-          if blockFilter.isContentBlocked(post.plainText) { continue }
+        let muted = blockFilter.isUserBlocked(uid: post.authorId, name: post.authorName)
+        if !isMain {
+          if muted { continue }
+          if hideBlocked, blockFilter.isContentBlocked(post.plainText) { continue }
         }
         // 内容指纹只算一次：既是模型复用判据，也是 diffable/帧高缓存的内容身份来源。
-        let fingerprint = Self.postFingerprint(post)
+        let fingerprint = Self.postFingerprint(post) + "|" + post.subPosts.map(\.id).joined(separator: ",")
         fingerprints[post.id] = fingerprint
         identities.append(TiebaPostRowIdentity.make(post, fingerprint: fingerprint))
         // 未变行复用：同一 id、行指纹相同、宽度与主贴工具栏未变 → 上一份模型
@@ -248,7 +250,7 @@ extension TiebaThreadViewController {
           palette: palette,
           forumName: forumName,
           containerWidth: width,
-          title: threadTitle,
+          title: muted ? "" : threadTitle,
           // 进帖转场的目标端：只有主贴卡参与配对（回复卡不配对，避免与
           // 列表里的行抢同一个 id）。
           heroThreadId: isMain ? heroThreadId : nil

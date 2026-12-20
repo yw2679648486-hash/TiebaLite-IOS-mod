@@ -69,9 +69,7 @@ enum TiebaThreadActionAPI {
   /// 响应 `AddPollResIdl { error = 1 }`（Error{errorno=1, errmsg=2}）；Android 客户端
   /// 的手写 pb 把错误放在 data=1 的 error_code/error_msg，两个位置都解一次兜底。
   ///
-  /// 注意：protoPost 是只读通道（5xx 有限重试）。投票虽然不是幂等写，但重试只会把
-  /// 同一组 options 重发一次（服务端按"当前票集=提交集"结算），可接受；若后续发现
-  /// 会重复计票，应把本接口换成 postProto + skipSign:true 的 no-retry 通道。
+  /// 投票只提交一次，响应丢失时由用户刷新确认。
   static func votePoll(threadId: String, optionIndexes: [Int]) async throws {
     guard let threadIdValue = UInt64(threadId), !optionIndexes.isEmpty else {
       throw TiebaForumAPIError.invalidResponse
@@ -80,7 +78,8 @@ enum TiebaThreadActionAPI {
     let data = try await TiebaProtoChannel.post(
       path: "/c/c/post/addPollPost",
       cmd: "309006&format=protobuf",
-      coalescingKey: nil
+      coalescingKey: nil,
+      allowRetry: false
     ) { common in
       var body: [UInt8] = []
       body += TiebaProtoWire.fieldVarint(1, threadIdValue) // thread_id

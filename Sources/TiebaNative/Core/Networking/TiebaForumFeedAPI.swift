@@ -132,10 +132,10 @@ enum TiebaForumFeedAPI {
   }
 
   // 小包只供关注吧聚合，不写入普通吧页缓存，避免首屏分页缺帖。
-  static func preview(_ name: String) async throws -> TiebaForumFeedPage {
+  static func preview(_ name: String, sort: Int = 0) async throws -> TiebaForumFeedPage {
     let data = try await fetchRawPageData(
-      forumName: name, page: 1, sortType: 0, isGood: false, classifyId: nil, preview: true)
-    return try await decodePageData(data, page: 1, forumName: name, sort: 0)
+      forumName: name, page: 1, sortType: sort, isGood: false, classifyId: nil, preview: true)
+    return try await decodePageData(data, page: 1, forumName: name, sort: sort)
   }
 
   private static func cacheScope(
