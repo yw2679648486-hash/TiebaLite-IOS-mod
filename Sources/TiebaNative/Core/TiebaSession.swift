@@ -353,6 +353,39 @@ enum TiebaSession {
     return account
   }
 
+  /// 仅供一次回帖。失败不回退到缓存，也不向可能已切换的账号写入校验信息。
+  static func authorizeReply(_ identity: TiebaBackgroundSnapshot.ReplyIdentity) async throws -> String {
+    guard identity == TiebaBackgroundSnapshot.shared.replyIdentity(), !identity.bduss.isEmpty,
+          (Int64(identity.uid) ?? 0) > 0 else { throw TiebaReplyFailure.accountChanged }
+    try Task.checkCancellation()
+    let response = try await loginRequest(bduss: identity.bduss)
+    guard identity == TiebaBackgroundSnapshot.shared.replyIdentity() else { throw TiebaReplyFailure.accountChanged }
+    return try replyToken(response.body, expectedUID: identity.uid)
+  }
+
+  static func replyToken(_ raw: String, expectedUID: String) throws -> String {
+    guard let body = TiebaJSON.object(from: raw) else { throw TiebaReplyFailure.invalidSession }
+    let nested = body["data"] as? [String: Any]
+    for part in [body, nested ?? [:]] {
+      for key in ["error_code", "code"] where part[key] != nil {
+        guard let rawCode = TiebaJSON.string(part, key), let code = Int32(rawCode) else {
+          throw TiebaReplyFailure.invalidSession
+        }
+        if code != 0 { throw TiebaReplyFailure.loginRejected(code) }
+      }
+    }
+    let user = (body["user"] as? [String: Any]) ?? (nested?["user"] as? [String: Any])
+    guard let uid = TiebaJSON.string(user, "id", "uid", "user_id"), (Int64(uid) ?? 0) > 0 else {
+      throw TiebaReplyFailure.invalidSession
+    }
+    guard uid == expectedUID else { throw TiebaReplyFailure.accountChanged }
+    let anti = (body["anti"] as? [String: Any]) ?? (nested?["anti"] as? [String: Any])
+    guard let token = (anti?["tbs"] ?? nested?["tbs"]) as? String else { throw TiebaReplyFailure.invalidSession }
+    let value = token.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !value.isEmpty, value != "0", value.lowercased() != "null" else { throw TiebaReplyFailure.invalidSession }
+    return value
+  }
+
   static func fetchTbs(bduss: String) async throws -> String {
     let response = try await loginRequest(bduss: bduss)
     guard (200..<300).contains(response.status),

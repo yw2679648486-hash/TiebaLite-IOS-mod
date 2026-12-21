@@ -29,7 +29,8 @@ enum TiebaImageUploadAPI {
   private static let deviceModel = "SM-G9910"
 
   /// 上传一张本地图片（file:// URL）。非幂等写，不重试。
-  static func upload(fileURL: URL, forumName: String, watermarkType: String) async throws -> TiebaUploadedImage {
+  static func upload(fileURL: URL, forumName: String, watermarkType: String,
+                     identity: TiebaBackgroundSnapshot.ReplyIdentity) async throws -> TiebaUploadedImage {
     let prepared = try await Task.detached(priority: .userInitiated) {
       try prepare(fileURL: fileURL)
     }.value
@@ -60,7 +61,9 @@ enum TiebaImageUploadAPI {
         fields.append(["forum_name", forumName])
         fields.append(["small_flow_fname", forumName])
       }
-      fields += commonFields()
+      try Task.checkCancellation()
+      guard identity == TiebaBackgroundSnapshot.shared.replyIdentity() else { throw TiebaReplyFailure.accountChanged }
+      fields += commonFields(identity)
       last = try await sendChunk(fields: fields, chunk: data.subdata(in: start..<end))
     }
     let picId = string(last["picId"])
@@ -122,8 +125,7 @@ enum TiebaImageUploadAPI {
   }
 
   /// Android OFFICIAL_TIEBA_API 的公共参数（去掉 swan_game_ver / sdk_ver）。
-  private static func commonFields() -> [[String]] {
-    let snapshot = TiebaBackgroundSnapshot.shared
+  private static func commonFields(_ snapshot: TiebaBackgroundSnapshot.ReplyIdentity) -> [[String]] {
     let cuid = TiebaForumAPI.cuidValue()
     let clientId = TiebaForumAPI.clientIdValue()
     let now = Int64(Date().timeIntervalSince1970 * 1000)

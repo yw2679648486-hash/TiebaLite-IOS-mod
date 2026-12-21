@@ -39,6 +39,18 @@ final class TiebaBackgroundSnapshot: Sendable {
   /// 保护整份 State：单字段读写与 save/load/clear 的整体替换互斥。
   private let state = TiebaMutex(State())
 
+  /// 单次回帖和分片上传使用同一份凭据。只留在内存，不进入草稿或诊断。
+  struct ReplyIdentity: Equatable, Sendable {
+    let uid: String
+    let bduss: String
+    let stoken: String
+    let zid: String
+  }
+
+  func replyIdentity() -> ReplyIdentity {
+    state.withLock { ReplyIdentity(uid: $0.uid, bduss: $0.bduss, stoken: $0.stoken, zid: $0.zid) }
+  }
+
   /// 串行化「状态替换 + Keychain 落盘」。只有 state 锁时两个并发 persist 可能
   /// A 编码旧快照、B 编码新快照、B 先写完、A 后写完——Keychain 后写覆盖先写，
   /// 最新凭据被旧值盖掉。锁顺序固定：先 persistLock 再 state，反向不取锁。

@@ -60,6 +60,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     let text: String
     let images: [String]
     let receipt: TiebaReplyResult?
+    let diagnosis: TiebaReplyDiagnosis?
   }
   private var autosave: Task<Void, Never>?
   private var thumbnails: [URL: UIView] = [:]
@@ -72,12 +73,12 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   private func saveDraft() {
     autosave?.cancel()
     guard !completed, !author.isEmpty else { return }
-    if trimmedText.isEmpty && images.isEmpty && receipt == nil {
+    if trimmedText.isEmpty && images.isEmpty && !locked {
       if savedDraft != nil { try? FileManager.default.removeItem(at: draftFile) }
       savedDraft = nil
       return
     }
-    let draft = Draft(text: textView.text ?? "", images: images.map(\.lastPathComponent), receipt: receipt)
+    let draft = Draft(text: textView.text ?? "", images: images.map(\.lastPathComponent), receipt: receipt, diagnosis: diagnosis)
     do {
       guard savedDraft != draft else { return }
       try JSONEncoder().encode(draft).write(to: draftFile, options: [.atomic, .completeFileProtection])
@@ -89,6 +90,9 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   @objc private func saveBeforeBackground() { if !collapsed { saveDraft() } }
   private var receipt: TiebaReplyResult?
+  private var diagnosis: TiebaReplyDiagnosis?
+  private var uncertain: Bool { receipt == nil && diagnosis?.uncertain == true }
+  private var locked: Bool { receipt != nil || uncertain }
   private static var checking = Set<String>()
   private var collapsed = false
   private var completed = false
@@ -173,6 +177,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       TiebaStatusPill.shared.show(message: "部分草稿图片已丢失，请检查后再发送", style: .info)
     }
     receipt = draft?.receipt
+    diagnosis = draft?.diagnosis
 
     placeholderLabel.text = "说点什么…"
     placeholderLabel.font = .preferredFont(forTextStyle: .body)
@@ -293,19 +298,19 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   private func updateState() {
     placeholderLabel.isHidden = textView.text.isEmpty == false
     let hasContent = trimmedText.isEmpty == false || images.isEmpty == false
-    sendButton.setTitle(receipt == nil ? "发送" : "重新核对", for: .normal)
-    sendButton.isEnabled = !picking && (hasContent || receipt != nil) && !isSending
+    sendButton.setTitle(uncertain ? "查看状态" : (receipt == nil ? "发送" : "重新核对"), for: .normal)
+    sendButton.isEnabled = !picking && (hasContent || locked) && !isSending
     sendButton.alpha = isSending ? 0 : 1
-    textView.isEditable = !isSending && receipt == nil
+    textView.isEditable = !isSending && !locked
     cancelButton.setTitle(isSending && receipt != nil ? "收起" : "取消", for: .normal)
     cancelButton.isEnabled = !picking && (!isSending || receipt != nil)
-    imageStrip.isUserInteractionEnabled = !isSending && receipt == nil
+    imageStrip.isUserInteractionEnabled = !isSending && !locked
     officialButton.isEnabled = !isSending && !picking
-    emoticonButton.isEnabled = !isSending && receipt == nil
-    imageButton.isEnabled = !picking && receipt == nil && isSending == false && images.count < Self.maxImages
+    emoticonButton.isEnabled = !isSending && !locked
+    imageButton.isEnabled = !picking && !locked && isSending == false && images.count < Self.maxImages
     isModalInPresentation = picking || isSending || hasContent
     if isSending == false {
-      statusLabel.text = receipt != nil ? "待核对，未重发" : (images.isEmpty ? nil : "\(images.count)/\(Self.maxImages) 张图片")
+      statusLabel.text = locked ? "待核对，未重发" : (images.isEmpty ? nil : "\(images.count)/\(Self.maxImages) 张图片")
     }
   }
 
@@ -325,14 +330,14 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   }
 
   private func insertText(_ text: String) {
-    guard isSending == false else { return }
+    guard isSending == false, !locked else { return }
     textView.insertText(text)
   }
 
   // MARK: - 图片
 
   @objc private func handleAddImage() {
-    guard allowsImages, images.count < Self.maxImages, isSending == false else { return }
+    guard allowsImages, images.count < Self.maxImages, !isSending, !locked else { return }
     picking = true
     updateState()
     TiebaPhotoPicker.presentImages(limit: Self.maxImages - images.count) { [weak self] result in
@@ -411,7 +416,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   }
 
   @objc private func handleRemoveImage(_ sender: UIButton) {
-    guard isSending == false, images.indices.contains(sender.tag) else { return }
+    guard !isSending, !locked, images.indices.contains(sender.tag) else { return }
     let removed = images.remove(at: sender.tag)
     thumbnails[removed] = nil
     saveDraft()
@@ -425,7 +430,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   // 官方链接只含定位编号。用户明确选择复制时才写剪贴板，不附带草稿或登录凭据。
   @objc private func offerOfficialThread() {
     guard !isSending, !picking else { return }
-    let note = receipt == nil
+    let note = !locked
       ? "可在官方贴吧手动选择回复对象。这里只打开帖子，不会发送。图片需重新选择。"
       : "请先核对原帖，以免重复发布。不会再次发送，草稿仍会保留。"
     let alert = UIAlertController(title: target.title, message: note, preferredStyle: .alert)
@@ -480,8 +485,36 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     }
   }
 
+  private func addDiagnostics(to alert: UIAlertController) {
+    guard let diagnosis else { return }
+    let text = diagnosis.summary(floor: target.postId != nil, nested: target.subPostId != nil, images: !images.isEmpty)
+    alert.addAction(UIAlertAction(title: "复制脱敏诊断", style: .default) { _ in
+      TiebaClipboard.setString(text)
+      TiebaStatusPill.shared.show(message: "已复制，不含账号、正文和帖子编号", style: .info)
+    })
+  }
+
+  private func showFailure(_ message: String) {
+    let title = uncertain ? "发送结果不明" : "回复未完成"
+    let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "关闭", style: .cancel))
+    alert.addAction(UIAlertAction(title: "打开官方原帖核对", style: .default) { [weak self] _ in
+      self?.openOfficialThread(copyText: false)
+    })
+    addDiagnostics(to: alert)
+    if uncertain {
+      alert.addAction(UIAlertAction(title: "已核对，恢复编辑", style: .destructive) { [weak self] _ in
+        self?.diagnosis = nil
+        self?.saveDraft()
+        self?.updateState()
+      })
+    }
+    present(alert, animated: true)
+  }
+
   private func verify(_ result: TiebaReplyResult) async {
     receipt = result
+    if diagnosis?.step != .received { diagnosis = .init(step: .previous) }
     Self.checking.insert(draftKey)
     defer { Self.checking.remove(draftKey) }
     saveDraft()
@@ -489,7 +522,9 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     statusLabel.text = "正在核对回复…"
     let outcome = await TiebaReplyAPI.check(result, author: author, parent: target.postId, forum: target.forumId)
     spinner.stopAnimating()
-    if case .pending(let reason) = outcome {
+    if case .pending(let reason, let reads) = outcome {
+      diagnosis?.reads = reads
+      saveDraft()
       if collapsed {
         if author == TiebaBackgroundSnapshot.shared.uid {
           TiebaStatusPill.shared.show(message: "回复暂未确认，可重新打开草稿核对", style: .info)
@@ -503,6 +538,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
         message: "\(reason)\(hint)\n回复编号：\(result.postId)\n草稿已保留。重新核对只会查询，不会再次发送。",
         preferredStyle: .alert)
       alert.addAction(UIAlertAction(title: "保留草稿", style: .cancel))
+      addDiagnostics(to: alert)
       alert.addAction(UIAlertAction(title: "打开官方原帖核对", style: .default) { [weak self] _ in
         self?.openOfficialThread(copyText: false)
       })
@@ -511,6 +547,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       })
       alert.addAction(UIAlertAction(title: "放弃核对，继续编辑", style: .destructive) { [weak self] _ in
         self?.receipt = nil
+        self?.diagnosis = nil
         self?.saveDraft()
         self?.updateState()
         self?.textView.becomeFirstResponder()
@@ -540,7 +577,11 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   @objc private func handleSend() {
     let text = trimmedText
-    guard !picking, !isSending, !text.isEmpty || !images.isEmpty || receipt != nil else { return }
+    guard !picking, !isSending, !text.isEmpty || !images.isEmpty || locked else { return }
+    if uncertain {
+      showFailure(TiebaReplyFailure.badReceipt.localizedDescription)
+      return
+    }
     guard !author.isEmpty, author == TiebaBackgroundSnapshot.shared.uid else {
       statusLabel.text = "登录状态已变，请重新打开"
       return
@@ -560,6 +601,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
        let name = target.replyUserName, name.isEmpty == false {
       prefix = "回复 #(reply, \(target.replyUserPortrait ?? ""), \(name)) :"
     }
+    let identity = TiebaBackgroundSnapshot.shared.replyIdentity()
     let account = TiebaSession.currentAccount()
     let nameShow = (account?.nameShow.isEmpty ?? true) ? (account?.name ?? "") : (account?.nameShow ?? "")
     let target = self.target
@@ -567,18 +609,32 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     let watermark = Self.watermarkType()
     Task { @MainActor in
       do {
+        self.diagnosis = .init(step: .target)
+        guard identity.uid == self.author, account?.uid == self.author, !identity.bduss.isEmpty else {
+          throw TiebaReplyFailure.accountChanged
+        }
+        try TiebaReplyAPI.validateTarget(forumId: target.forumId, forumName: target.forumName,
+          threadId: target.threadId, postId: target.postId, subPostId: target.subPostId, replyUserId: target.replyUserId)
+        self.diagnosis = .init(step: .upload)
         var tokens: [String] = []
         for (index, url) in pending.enumerated() {
           self.statusLabel.text = "正在上传图片 \(index + 1)/\(pending.count)…"
-          guard self.author == TiebaBackgroundSnapshot.shared.uid else { throw CancellationError() }
+          guard identity == TiebaBackgroundSnapshot.shared.replyIdentity() else { throw TiebaReplyFailure.accountChanged }
           let uploaded = try await TiebaImageUploadAPI.upload(
-            fileURL: url, forumName: target.forumName, watermarkType: watermark)
+            fileURL: url, forumName: target.forumName, watermarkType: watermark, identity: identity)
           tokens.append(uploaded.contentToken)
         }
-        guard self.author == TiebaBackgroundSnapshot.shared.uid else {
-          throw TiebaReplyError(message: "登录账号已变化，请重新打开回复页。")
-        }
+        self.diagnosis = .init(step: .login)
+        self.statusLabel.text = "正在校验账号…"
+        let tbs = try await TiebaSession.authorizeReply(identity)
         self.statusLabel.text = "正在发送…"
+        // 先把待确认状态写入草稿，应用在提交中被终止也不会误当作从未发送。
+        self.diagnosis = .init(step: .submitting)
+        self.saveDraft()
+        guard self.savedDraft?.diagnosis?.step == .submitting else {
+          self.diagnosis = nil
+          throw TiebaReplyError(message: "无法保存待确认状态，未发送回复。")
+        }
         var content = prefix + text
         if tokens.isEmpty == false {
           content += (text.isEmpty ? "" : "\n") + tokens.joined(separator: "\n")
@@ -589,26 +645,36 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
           forumName: target.forumName,
           threadId: target.threadId,
           nameShow: nameShow,
-          author: self.author,
+          snapshot: identity,
+          tbs: tbs,
           postId: target.postId,
           subPostId: target.subPostId,
           replyUserId: target.replyUserId
         )
         TiebaUserProfileViewController.replyRevision += 1
+        self.diagnosis = .init(step: .received)
         await self.verify(result)
       } catch {
         self.isSending = false
         self.spinner.stopAnimating()
+        let message: String
+        if let failure = error as? TiebaReplyFailure {
+          self.diagnosis = failure.diagnosis
+          message = failure.localizedDescription
+        } else if self.uncertain {
+          self.diagnosis = .init(step: .unknown)
+          message = TiebaReplyFailure.badReceipt.localizedDescription
+        } else if self.diagnosis?.step == .login {
+          message = "登录校验请求失败，未发送回复。请检查网络后再试。"
+        } else if self.diagnosis?.step == .upload {
+          message = "图片上传未完成，未发送回复。请检查图片和网络。"
+        } else {
+          message = error.localizedDescription
+        }
+        self.saveDraft()
         self.updateState()
         TiebaSceneHaptics.fire("action-fail")
-        let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-        let alert = UIAlertController(
-          title: error is TiebaReplyError ? "未确认发送成功" : "无法确认发送结果，请先查看原帖",
-          message: detail.isEmpty ? "请稍后重试" : detail,
-          preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: "好", style: .default))
-        self.present(alert, animated: true)
+        self.showFailure(message)
       }
     }
   }
