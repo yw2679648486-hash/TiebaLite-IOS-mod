@@ -44,7 +44,8 @@ enum TiebaPostRowIdentity {
       return "\(poll.isPolled)|\(poll.totalNum)|\(poll.totalPoll)|"
         + "\(poll.polledIndexes.map(String.init).joined(separator: ","))|\(options)"
     } ?? "-"
-    return "\(post.id)|\(post.floor)|\(post.authorId)|\(post.displayName)|\(post.agreeNum)|\(post.isAgree)|\(post.disagreeNum)|\(post.isDisagree)|\(poll)|\(post.subPostNum)|\(post.plainText)|\(images)"
+    let previews = post.subPosts.map { "\($0.id):\($0.authorId):\($0.displayName)" }.joined(separator: ",")
+    return "\(previews)|\(post.id)|\(post.floor)|\(post.authorId)|\(post.displayName)|\(post.agreeNum)|\(post.isAgree)|\(post.disagreeNum)|\(post.isDisagree)|\(poll)|\(post.subPostNum)|\(post.plainText)|\(images)"
   }
 }
 

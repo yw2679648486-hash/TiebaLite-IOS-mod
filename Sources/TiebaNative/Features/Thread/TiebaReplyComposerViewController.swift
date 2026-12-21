@@ -38,6 +38,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   private let toolbar = UIStackView()
   private let emoticonButton = UIButton(type: .system)
   private let imageButton = UIButton(type: .system)
+  private let officialButton = UIButton(type: .system)
   private let statusLabel = UILabel()
   private let imageStrip = UIScrollView()
   private let imageStack = UIStackView()
@@ -112,6 +113,14 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     from presenter: UIViewController,
     onSuccess: @escaping (TiebaReplyCheck) -> Void
   ) {
+    if let child = target.subPostId {
+      guard (Int64(child) ?? 0) > 0, (Int64(target.postId ?? "") ?? 0) > 0,
+            (Int64(target.replyUserId ?? "") ?? 0) > 0,
+            target.replyUserName?.isEmpty == false else {
+        TiebaStatusPill.shared.show(message: "回复对象信息不完整，请刷新楼中楼", style: .info)
+        return
+      }
+    }
     let composer = TiebaReplyComposerViewController(target: target, onSuccess: onSuccess)
     guard !checking.contains(composer.draftKey) else {
       TiebaStatusPill.shared.show(message: "正在核对这条回复，请稍候", style: .info)
@@ -233,6 +242,11 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       button.heightAnchor.constraint(equalToConstant: 40).isActive = true
       toolbar.addArrangedSubview(button)
     }
+    officialButton.setTitle("官方原帖", for: .normal)
+    officialButton.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
+    officialButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+    officialButton.addTarget(self, action: #selector(offerOfficialThread), for: .touchUpInside)
+    toolbar.addArrangedSubview(officialButton)
     toolbar.addArrangedSubview(statusLabel)
   }
 
@@ -286,6 +300,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     cancelButton.setTitle(isSending && receipt != nil ? "收起" : "取消", for: .normal)
     cancelButton.isEnabled = !picking && (!isSending || receipt != nil)
     imageStrip.isUserInteractionEnabled = !isSending && receipt == nil
+    officialButton.isEnabled = !isSending && !picking
     emoticonButton.isEnabled = !isSending && receipt == nil
     imageButton.isEnabled = !picking && receipt == nil && isSending == false && images.count < Self.maxImages
     isModalInPresentation = picking || isSending || hasContent
@@ -407,6 +422,46 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   // MARK: - 发送
 
+  // 官方链接只含定位编号。用户明确选择复制时才写剪贴板，不附带草稿或登录凭据。
+  @objc private func offerOfficialThread() {
+    guard !isSending, !picking else { return }
+    let note = receipt == nil
+      ? "可在官方贴吧手动选择回复对象。这里只打开帖子，不会发送。图片需重新选择。"
+      : "请先核对原帖，以免重复发布。不会再次发送，草稿仍会保留。"
+    let alert = UIAlertController(title: target.title, message: note, preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "打开官方原帖", style: .default) { [weak self] _ in
+      self?.openOfficialThread(copyText: false)
+    })
+    if !trimmedText.isEmpty {
+      alert.addAction(UIAlertAction(title: "复制正文并打开", style: .default) { [weak self] _ in
+        self?.openOfficialThread(copyText: true)
+      })
+    }
+    alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+    present(alert, animated: true)
+  }
+
+  private func openOfficialThread(copyText: Bool) {
+    guard author == TiebaBackgroundSnapshot.shared.uid,
+          let tid = Int64(target.threadId), tid > 0 else { return }
+    var link = "https://tieba.baidu.com/p/\(tid)"
+    if let pid = Int64(target.postId ?? receipt?.postId ?? ""), pid > 0 {
+      link += "?pid=\(pid)"
+      let child = target.subPostId ?? (target.postId != nil ? receipt?.postId : nil)
+      if let spid = Int64(child ?? ""), spid > 0 {
+        link += "&spid=\(spid)"
+      }
+    }
+    guard let url = URL(string: link) else { return }
+    saveDraft()
+    if copyText { TiebaClipboard.setString(trimmedText) }
+    UIApplication.shared.open(url, options: [:]) { ok in
+      if !ok {
+        Task { @MainActor in TiebaStatusPill.shared.show(message: "无法打开官方原帖", style: .error) }
+      }
+    }
+  }
+
   @objc private func handleCancel() {
     collapsed = isSending && receipt != nil
     if collapsed { saveDraft() }
@@ -448,6 +503,9 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
         message: "\(reason)\(hint)\n回复编号：\(result.postId)\n草稿已保留。重新核对只会查询，不会再次发送。",
         preferredStyle: .alert)
       alert.addAction(UIAlertAction(title: "保留草稿", style: .cancel))
+      alert.addAction(UIAlertAction(title: "打开官方原帖核对", style: .default) { [weak self] _ in
+        self?.openOfficialThread(copyText: false)
+      })
       alert.addAction(UIAlertAction(title: "重新核对", style: .default) { [weak self] _ in
         self?.handleSend()
       })
@@ -460,6 +518,12 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       present(alert, animated: true)
       return
     }
+    guard author == TiebaBackgroundSnapshot.shared.uid else {
+      isSending = false
+      updateState()
+      return
+    }
+    TiebaUserProfileViewController.replyRevision += 1
     completed = true
     autosave?.cancel()
     try? FileManager.default.removeItem(at: draftFile)

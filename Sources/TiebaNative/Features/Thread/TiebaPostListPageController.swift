@@ -36,6 +36,21 @@ class TiebaPostListPageController: UIViewController {
 
   /// 发布给列表的行数据（应用 hideBlockedContent 过滤后，与行下标一一对应）。
   var rowPosts: [TiebaThreadPost] = []
+  var confirmedReplyId: String?
+
+  /// 等异步排版把对应的行交给列表后再定位，不按楼层号或原始下标猜位置。
+  func revealConfirmedReply() {
+    guard let id = confirmedReplyId else { return }
+    confirmedReplyId = nil
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let index = self.rowPosts.firstIndex(where: { $0.id == id }) else { return }
+      let collection = self.list.collectionView
+      guard collection.numberOfSections > 0, index < collection.numberOfItems(inSection: 0) else { return }
+      collection.layoutIfNeeded()
+      collection.scrollToItem(at: IndexPath(item: index, section: 0), at: .centeredVertically, animated: false)
+    }
+  }
+
   /// 行页驱动：**页键、宽度闸门、发布序号、回主双守卫都归它**。
   /// 子类只负责「造模型 + 整页测量」（帖子行模型带页级上下文，字典还原不出来）。
   ///

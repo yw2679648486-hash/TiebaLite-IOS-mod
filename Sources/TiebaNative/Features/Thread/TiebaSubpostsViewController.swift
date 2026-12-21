@@ -430,9 +430,9 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   // MARK: - 生命周期
 
   // 只在从主题页回复某楼后，交给紧接着打开的对应楼中楼。
-  private static var replyPage: (thread: String, parent: String, account: String, page: TiebaThreadFloorPage)?
-  static func prepareReplyPage(_ page: TiebaThreadFloorPage, thread: String, parent: String) {
-    replyPage = (thread, parent, TiebaBackgroundSnapshot.shared.uid, page)
+  private static var replyPage: (thread: String, parent: String, account: String, page: TiebaThreadFloorPage, confirmedId: String)?
+  static func prepareReplyPage(_ page: TiebaThreadFloorPage, thread: String, parent: String, confirmedId: String) {
+    replyPage = (thread, parent, TiebaBackgroundSnapshot.shared.uid, page, confirmedId)
   }
 
   override func viewDidLoad() {
@@ -450,6 +450,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     Self.replyPage = nil
     if let seed, seed.thread == threadId, seed.parent == postId,
        seed.account == TiebaBackgroundSnapshot.shared.uid {
+      confirmedReplyId = seed.confirmedId
       apply(seed.page, replacing: true, generation: loadGeneration)
     } else {
       reload()
@@ -731,6 +732,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
         self.list.scrollToTop(animated: false)
       }
       self.view.setNeedsLayout()
+      self.revealConfirmedReply()
       self.refreshMediaVisibility()
     }
   }
@@ -770,7 +772,8 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       TiebaNavigator.shared.navigate(.user(uid: uid))
     case .toggleSeeLz, .selectSort:
       break
-    case .reply:
+    case .reply(let rowId, let childId):
+      guard post.id == rowId, childId == nil else { return }
       presentReplyComposer(replyTo: post)
     }
   }
@@ -801,12 +804,12 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     )
     TiebaSceneHaptics.fire("sheet-present")
     TiebaReplyComposerViewController.present(target: target, from: presenterViewController) { [weak self] outcome in
-      guard let self, case .floor(let page) = outcome else { return }
+      guard let self, case .floor(let page, let confirmedId) = outcome else { return }
+      self.confirmedReplyId = confirmedId
       self.loadGeneration += 1
       self.isLoading = false
       self.isLoadingMore = false
       self.apply(page, replacing: true, generation: self.loadGeneration)
-      self.list.scrollToTop(animated: false)
       self.pill.showResult(success: true, text: "当前账号已查到回复")
     }
   }
@@ -839,7 +842,8 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       TiebaLinkOpener.open(url)
     case .delete, .subPosts, .toggleSeeLz, .selectSort:
       break
-    case .reply:
+    case .reply(let rowId, let childId):
+      guard post.id == rowId, childId == nil else { return }
       presentReplyComposer(replyTo: nil)
     }
   }

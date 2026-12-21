@@ -226,6 +226,7 @@ struct TiebaThreadPage: Sendable {
 struct TiebaThreadFloorPage: Sendable {
   var floorPost: TiebaThreadPost?
   var subPosts: [TiebaThreadPost] = []
+  var lastPageNumber = 0
   var current = 1
   var total = 0
   var hasMore = false
@@ -369,9 +370,9 @@ enum TiebaThreadAPI {
   }
 
   // 写入后按回执定位，不读取旧缓存，也不与写入前的请求合并。
-  static func replyPage(threadId: String, pid: String) async throws -> TiebaThreadPage {
+  static func replyPage(threadId: String, pid: String?) async throws -> TiebaThreadPage {
     let data = try await fetchRawPageData(threadId: threadId, page: 1, postId: pid,
-                                          seeLz: false, sort: .asc, checkingReply: true)
+                                          seeLz: false, sort: pid == nil ? .desc : .asc, checkingReply: true)
     return try await decodePageData(data, threadId: threadId, page: 1)
   }
 
@@ -448,15 +449,16 @@ enum TiebaThreadAPI {
     postId: String,
     forumId: String,
     page: Int,
-    subPostId: String? = nil
+    subPostId: String? = nil,
+    checkingReply: Bool = false
   ) async throws -> TiebaThreadFloorPage {
     guard !threadId.isEmpty, !postId.isEmpty else { throw TiebaForumAPIError.invalidURL }
     let coalescingKey = "threadfloor|\(threadId)|\(postId)|\(forumId)|\(page)"
     let data = try await TiebaForumAPI.protoPost(
       path: "/c/f/pb/floor",
       cmd: "302002&format=protobuf",
-      coalescingKey: subPostId == nil ? coalescingKey : nil,
-      allowRetry: subPostId == nil, readTimeout: subPostId == nil ? 15 : 6
+      coalescingKey: checkingReply ? nil : coalescingKey,
+      allowRetry: !checkingReply, readTimeout: checkingReply ? 6 : 15
     ) { common in
       var request = Tieba_PbFloor_PbFloorRequestData()
       request.common = common
@@ -598,6 +600,7 @@ enum TiebaThreadAPI {
       result.floorPost = post(data.post, threadId: threadId, users: [:])
     }
     result.subPosts = data.subpostList.compactMap(subPost)
+    result.lastPageNumber = Int(data.page.totalPage)
     let current = data.page.currentPage > 0 ? Int(data.page.currentPage) : page
     let total = data.page.totalPage > 0 ? Int(data.page.totalPage) : Int(data.page.totalCount)
     result.current = current

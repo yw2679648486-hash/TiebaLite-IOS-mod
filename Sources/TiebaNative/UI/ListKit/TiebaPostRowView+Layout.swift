@@ -158,7 +158,7 @@ extension TiebaPostRowView {
     likeControl.addTarget(self, action: #selector(handleAgree), for: .touchUpInside)
     addSubview(menuButton)
     menuButton.addTarget(self, action: #selector(handleMenu), for: .touchUpInside)
-    menuButton.accessibilityLabel = "更多操作"
+    menuButton.accessibilityLabel = "回复"
 
     // 正文四层（自下而上）：TextNode 文本 → 链接按压高亮 → 无障碍元素层 → 选择层。
     // 选择/高亮/无障碍都读 textNode.cachedLayout 的矩形，因此不会与绘制差半像素。
@@ -258,7 +258,7 @@ extension TiebaPostRowView {
     imageBadge.clipsToBounds = true
     // GIF 角标样式（用户口径：无底纯白字 + 阴影，不要胶囊底）已收进 makeGifBadge()，见文件内。
 
-    subPostsControl.addTarget(self, action: #selector(handleSubPosts), for: .touchUpInside)
+    subPostsControl.addTarget(self, action: #selector(handleSubPosts(_:forEvent:)), for: .touchUpInside)
     subPostsControl.isAccessibilityElement = true
     subPostsControl.accessibilityLabel = "查看楼中楼"
     subPostsControl.accessibilityHint = "打开这段对话"
@@ -551,9 +551,7 @@ extension TiebaPostRowView {
     subPostsMoreLabel.isHidden = plan.subPostsMoreFrame == nil
     if let moreFrame = plan.subPostsMoreFrame {
       subPostsMoreLabel.frame = moreFrame
-      subPostsMoreLabel.text = model.post.subPostNum > model.post.subPosts.count
-        ? "查看全部 \(model.post.subPostNum) 条回复"
-        : (model.post.subPosts.isEmpty ? "查看 \(model.post.subPostNum) 条回复" : nil)
+      subPostsMoreLabel.text = "查看全部 \(max(model.post.subPostNum, model.post.subPosts.count)) 条回复"
     }
   }
 

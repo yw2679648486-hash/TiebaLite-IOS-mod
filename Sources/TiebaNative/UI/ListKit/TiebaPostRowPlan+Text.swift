@@ -149,26 +149,18 @@ extension TiebaPostRowPlan {
         subPostTextFrames.append(CGRect(x: textX, y: subY, width: textW, height: height))
         subY += max(height, nameLine)
       }
-      let moreText: String?
-      if inputs.post.subPostNum > subPosts.count {
-        moreText = "查看全部 \(inputs.post.subPostNum) 条回复"
-      } else if subPosts.isEmpty {
-        moreText = "查看 \(inputs.post.subPostNum) 条回复"
-      } else {
-        moreText = nil
-      }
-      if let moreText {
-        subY += 8
-        let moreFont = TiebaPostRowLayout.moreFont
-        let moreWidth = min(TiebaSimpleText.singleLineWidth(moreText, font: moreFont), textW)
-        subPostsMoreFrame = CGRect(
-          x: textX,
-          y: subY,
-          width: moreWidth,
-          height: ceil(moreFont.lineHeight)
-        )
-        subY += subPostsMoreFrame?.height ?? 0
-      }
+      // 即使只有一条预览，也保留独立的对话入口。
+      let moreText = "查看全部 \(max(inputs.post.subPostNum, subPosts.count)) 条回复"
+      subY += 8
+      let moreFont = TiebaPostRowLayout.moreFont
+      let moreWidth = min(TiebaSimpleText.singleLineWidth(moreText, font: moreFont), textW)
+      subPostsMoreFrame = CGRect(
+        x: textX,
+        y: subY,
+        width: moreWidth,
+        height: ceil(moreFont.lineHeight)
+      )
+      subY += subPostsMoreFrame?.height ?? 0
       let boxHeight = max(subY + boxPadding - boxTop, 0)
       subPostsBoxFrame = CGRect(
         x: contentX,

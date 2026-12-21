@@ -28,7 +28,7 @@ enum TiebaPostRowEvent: Sendable {
   case link(String)
   case user(String)
   /// 回复这一楼 / 这条楼中楼（fork 新增，长按空白处菜单）。
-  case reply
+  case reply(postId: String, childId: String? = nil)
 }
 
 // MARK: - 统一的按压 / 弹簧反馈

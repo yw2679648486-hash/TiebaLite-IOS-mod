@@ -372,26 +372,37 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       sort = next
       TiebaSceneHaptics.fire("toggle")
       reloadReplies()
-    case .reply:
-      presentReplyComposer(replyTo: post)
+    case .reply(let rowId, let childId):
+      guard post.id == rowId else { return }
+      if let childId {
+        guard let child = post.subPosts.first(where: { $0.id == childId }) else {
+          openSubPosts(post)
+          return
+        }
+        presentReplyComposer(replyTo: post, child: child)
+      } else {
+        presentReplyComposer(replyTo: post)
+      }
     }
   }
 
   // MARK: - 回复（fork 新增）
 
   /// post = nil 或主贴 ⇒ 回复主题帖；其它楼 ⇒ 回复该楼（服务端记为该楼的楼中楼）。
-  func presentReplyComposer(replyTo post: TiebaThreadPost?) {
+  func presentReplyComposer(replyTo post: TiebaThreadPost?, child: TiebaThreadSubPost? = nil) {
     guard requireLogin() else { return }
     guard let thread else {
       TiebaStatusPill.shared.show(message: "帖子还没加载完，请稍候", style: .info)
       return
     }
     var floorPost: TiebaThreadPost?
-    if let post, post.id.isEmpty == false, post.id != mainPost?.id {
+    if let post, post.id.isEmpty == false, (child != nil || post.id != mainPost?.id) {
       floorPost = post
     }
     let title: String
-    if let floorPost {
+    if let child {
+      title = "回复 \(child.displayName)"
+    } else if let floorPost {
       let floorText = floorPost.floor > 0 ? "\(floorPost.floor)楼 " : ""
       title = "回复 \(floorText)\(floorPost.displayName)"
     } else {
@@ -402,27 +413,28 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       forumName: thread.forumName,
       threadId: threadId,
       postId: floorPost?.id,
-      subPostId: nil,
-      replyUserId: floorPost?.authorId,
-      replyUserName: nil,
-      replyUserPortrait: nil,
+      subPostId: child?.id,
+      replyUserId: child?.authorId ?? floorPost?.authorId,
+      replyUserName: child?.displayName,
+      replyUserPortrait: child?.authorPortrait,
       title: title
     )
     TiebaSceneHaptics.fire("sheet-present")
     TiebaReplyComposerViewController.present(target: target, from: presenterViewController) { [weak self] outcome in
       guard let self else { return }
       switch outcome {
-      case .thread(let page):
+      case .thread(let page, let order, let confirmedId):
         self.loadGeneration += 1
         self.isLoading = false
+        self.isLoadingMore = false
         self.seeLz = false
-        self.sort = .asc
+        self.sort = order
+        self.confirmedReplyId = confirmedId
         self.apply(page, replacing: true, generation: self.loadGeneration, keepMain: true)
-        self.list.scrollToTop(animated: false)
         TiebaStatusPill.shared.show(message: "当前账号已在原帖查到回复", style: .success)
-      case .floor(let page):
+      case .floor(let page, let confirmedId):
         if let parent = page.floorPost ?? floorPost {
-          TiebaSubpostsViewController.prepareReplyPage(page, thread: self.threadId, parent: parent.id)
+          TiebaSubpostsViewController.prepareReplyPage(page, thread: self.threadId, parent: parent.id, confirmedId: confirmedId)
           self.openSubPosts(parent)
         }
         TiebaStatusPill.shared.show(message: "当前账号已在楼中楼查到回复", style: .success)

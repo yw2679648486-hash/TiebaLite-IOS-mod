@@ -77,7 +77,17 @@ extension TiebaPostRowView {
     onEvent?(.agree)
   }
 
-  @objc func handleSubPosts() {
+  @objc func handleSubPosts(_ sender: UIControl, forEvent event: UIEvent?) {
+    if let model, !model.compactReply,
+       let touch = event?.touches(for: sender)?.first {
+      let point = touch.location(in: self)
+      for (index, frame) in model.plan.subPostTextFrames.enumerated()
+        where frame.contains(point) && model.post.subPosts.indices.contains(index) {
+        let child = model.post.subPosts[index]
+        onEvent?(.reply(postId: model.post.id, childId: child.id))
+        return
+      }
+    }
     TiebaSceneHaptics.fire("press")
     onEvent?(.subPosts)
   }
@@ -153,9 +163,10 @@ extension TiebaPostRowView {
     // 与图片长按同一口径：列表惯性滚动期间不触发（避免滑动末端"手一停就弹菜单"）。
     guard TiebaDecelerationGuard.shouldAllowLongPress(at: point, in: self) else { return }
     TiebaSceneHaptics.fire("long-press")
+    guard let postId = model?.post.id else { return }
     rowBlankMenu = UIMenu(children: [
       UIAction(title: "回复", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in
-        self?.onEvent?(.reply)
+        self?.onEvent?(.reply(postId: postId))
       },
       UIAction(title: "复制内容", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
         self?.onEvent?(.copyContent)
@@ -188,28 +199,8 @@ extension TiebaPostRowView {
   }
 
   @objc func handleMenu() {
-    TiebaSceneHaptics.fire("sheet-present")
-    let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-    sheet.addAction(UIAlertAction(title: "回复", style: .default) { [weak self] _ in
-      self?.onEvent?(.reply)
-    })
-    sheet.addAction(UIAlertAction(title: "复制内容", style: .default) { [weak self] _ in
-      self?.onEvent?(.copyContent)
-    })
-    sheet.addAction(UIAlertAction(title: "分享", style: .default) { [weak self] _ in
-      self?.onEvent?(.share)
-    })
-    sheet.addAction(UIAlertAction(title: "复制链接", style: .default) { [weak self] _ in
-      self?.onEvent?(.copyLink)
-    })
-    sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
-    guard let presenter = TiebaViewHosts.viewController(for: self) else { return }
-    if let popover = sheet.popoverPresentationController {
-      popover.sourceView = menuButton
-      popover.sourceRect = menuButton.bounds
-      popover.permittedArrowDirections = .up
-    }
-    presenter.present(sheet, animated: true)
+    guard let model, model.plan.role == .reply else { return }
+    onEvent?(.reply(postId: model.post.id))
   }
 
   // MARK: 工具
@@ -249,11 +240,14 @@ extension TiebaPostRowView {
 // 伪装链接确认仍走 TiebaTextLinkSafety —— 与旧 UITextView 路径同一套判据。
 
 extension TiebaPostRowView {
-  /// 轻点：命中链接就打开；点在普通文字上什么也不做（选择层自己收选择）。
+  /// 链接优先。楼中楼正文直接回复对应作者。
   @objc func handleTextTap(_ recognizer: UITapGestureRecognizer) {
     let point = recognizer.location(in: textNode)
-    guard let link = linkAttribute(at: point) else { return }
-    openLink(url: link.url, displayText: link.displayText)
+    if let link = linkAttribute(at: point) {
+      openLink(url: link.url, displayText: link.displayText)
+    } else if let model, model.compactReply, textSelectionNode?.recognizer?.isSelecting != true {
+      onEvent?(.reply(postId: model.post.id))
+    }
   }
 
   /// 按住链接：出跨行高亮（拖动时跟着换成手指下的那条），抬手才打开；取消/移开立即收高亮。

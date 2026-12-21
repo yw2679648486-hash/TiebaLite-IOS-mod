@@ -223,9 +223,8 @@ extension TiebaPostRowPlan {
       likeIconSide + (likeTextWidth > 0 ? likeGap + likeTextWidth : 0),
       44
     )
-    // 用户要求：主贴（hero）右侧的「⋯更多 / 点赞 / 点踩」全部删除；回复与楼中楼
-    // 只保留点赞，且点赞贴内容列最右；点踩在整个应用移除入口。
-    let showsMenu = role != .hero && isReply == false && isContext == false
+    // 回复按钮与点赞分别占用至少 44pt，作者名在测量阶段为两者留空。
+    let showsMenu = isReply
     let showsLike = role != .hero
     let actionsWidth = (showsMenu ? menuSide + TiebaPostRowLayout.actionGap : 0)
       + (showsLike ? likeWidth : 0)
@@ -441,7 +440,7 @@ extension TiebaPostRowPlan {
       height: max(metaHeight, floorHeight)
     )
 
-    // 操作组：主贴不显示任何操作；回复只留点赞且贴最右（不再有 ⋯/踩 排队占位）。
+    // 操作组：主贴不显示任何操作；回复操作在点赞左侧。
     let actionY = stackedActions
       ? metaFrame.maxY + 8
       : max(y + nameFrame.height / 2 - actionHitHeight / 2, 0)

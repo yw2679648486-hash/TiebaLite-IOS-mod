@@ -205,9 +205,10 @@ extension TiebaPostRowView {
       menuButton.frame = plan.menuFrame
       if !hasConfiguredMenuIcon {
         hasConfiguredMenuIcon = true
-        menuButton.setImage(TiebaSymbols.image("ellipsis", pointSize: 18, weight: .bold), for: .normal)
-        menuButton.accessibilityHint = "复制、分享或复制链接"
+        menuButton.setImage(TiebaSymbols.image("arrowshape.turn.up.left", pointSize: 17, weight: .semibold), for: .normal)
+        menuButton.accessibilityHint = "打开回复编辑器"
       }
+      menuButton.accessibilityLabel = "回复 \(model.post.displayName)"
       menuButton.tintColor = TiebaAccessibleColors.icon
     }
 

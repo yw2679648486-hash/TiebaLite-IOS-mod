@@ -216,10 +216,37 @@ enum TiebaProfileAPI {
     uid: String,
     page: Int,
     isThread: Bool,
-    detail: TiebaProfileDetail?,
-    checkingReply: Bool = false
+    detail: TiebaProfileDetail?
   ) async throws -> (items: [TiebaTypedFeedItem], hasMore: Bool) {
     guard !uid.isEmpty else { return ([], false) }
+    let list = try await postRows(uid: uid, page: page, isThread: isThread, checkingReply: false)
+    let items = list.compactMap { typedPost($0, uid: uid, detail: detail) }
+    return (items, list.count >= postPageSize)
+  }
+
+  /// 一条历史记录可能包含同一主题下的多条评论，各自的编号保存在 content 中。
+  static func replyHistory(uid: String, receipt: TiebaReplyResult) async throws -> String? {
+    let rows = try await postRows(uid: uid, page: 1, isThread: false, checkingReply: true)
+    return historyHint(rows, uid: uid, receipt: receipt)
+  }
+
+  static func historyHint(_ rows: [Tieba_PostInfoList], uid: String, receipt: TiebaReplyResult) -> String? {
+    for row in rows where String(row.threadID) == receipt.threadId &&
+        (row.userID == 0 || String(row.userID) == uid) {
+      let direct = String(row.postID) == receipt.postId
+      let child = row.content.first { String($0.postID) == receipt.postId }
+      guard direct || child != nil else { continue }
+      if direct && row.isPostDeleted == 1 { return "回复记录中这条评论已标记为删除。" }
+      if (direct && row.hidePost == 1) || child?.isAuthorView == 1 || (direct && row.isAuthorView == 1) {
+        return "最近回复里有这条记录，并带有可见范围标记。尚不能确认其他人可见。"
+      }
+      return "最近回复里有这条记录，原帖暂未查到。"
+    }
+    return nil
+  }
+
+  private static func postRows(uid: String, page: Int, isThread: Bool,
+                               checkingReply: Bool) async throws -> [Tieba_PostInfoList] {
     let data = try await TiebaForumAPI.protoPost(
       path: "/c/u/feed/userpost",
       cmd: "303002&format=protobuf",
@@ -250,9 +277,7 @@ enum TiebaProfileAPI {
       )
     }
     guard response.hasData else { throw TiebaForumAPIError.invalidResponse }
-    let list = response.data.postList
-    let items = list.compactMap { typedPost($0, uid: uid, detail: detail) }
-    return (items, list.count >= postPageSize)
+    return response.data.postList
   }
 
   // MARK: 关注的吧
