@@ -796,6 +796,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       forumName: resolvedForumName,
       threadId: threadId,
       postId: postId,
+      parentFloor: Int(displayFloor) ?? floorPost?.floor,
       subPostId: subPost?.id,
       replyUserId: subPost?.authorId ?? floorPost?.authorId,
       replyUserName: subPost?.displayName,

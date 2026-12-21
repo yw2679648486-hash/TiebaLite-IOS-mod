@@ -168,6 +168,12 @@ enum TiebaImageUploadAPI {
 
   // MARK: - 图片预处理
 
+  static func webImage(_ file: URL) async throws -> String {
+    try await Task.detached(priority: .userInitiated) {
+      try prepare(fileURL: file).data.base64EncodedString()
+    }.value
+  }
+
   private struct Prepared: Sendable {
     let data: Data
     let width: Int

@@ -4,8 +4,8 @@
 // - 表情：面板替换键盘，点选插入 `#(名字)`（TiebaEmoticonPanel）。
 // - 图片：只有回主题帖可以带图（与 Android 和官方一致，楼中楼不支持），最多 9 张；
 //   发送时先逐张上传（TiebaImageUploadAPI），再把 `#(pic,id,宽,高)` 接在正文后面。
-// 发送走 TiebaReplyAPI.addPost，成功后收起 sheet 并回调宿主刷新；失败留在 sheet 里。
-// 楼中楼里回复某条子回复时，正文按官方格式加前缀「回复 #(reply, portrait, 名字) :」。
+// 获得编号后只读核对，确认可见再收起；未确认时保留草稿。
+// 楼中楼回复使用独立的子回复编号和收件人显示名。
 import UIKit
 import ImageIO
 
@@ -16,6 +16,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     var threadId: String
     /// 回复的楼层 pid（空 = 回复主题帖）。
     var postId: String?
+    var parentFloor: Int?
     /// 回复的楼中楼子回复 pid。
     var subPostId: String?
     var replyUserId: String?
@@ -579,7 +580,8 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     let text = trimmedText
     guard !picking, !isSending, !text.isEmpty || !images.isEmpty || locked else { return }
     if uncertain {
-      showFailure(TiebaReplyFailure.badReceipt.localizedDescription)
+      let failure: TiebaReplyFailure = diagnosis?.step == .noIdentifier ? .noIdentifier : .badReceipt
+      showFailure(failure.localizedDescription)
       return
     }
     guard !author.isEmpty, author == TiebaBackgroundSnapshot.shared.uid else {
@@ -596,17 +598,14 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       Task { @MainActor in await self.verify(receipt) }
       return
     }
-    var prefix = ""
-    if let subId = target.subPostId, subId.isEmpty == false,
-       let name = target.replyUserName, name.isEmpty == false {
-      prefix = "回复 #(reply, \(target.replyUserPortrait ?? ""), \(name)) :"
-    }
     let identity = TiebaBackgroundSnapshot.shared.replyIdentity()
     let account = TiebaSession.currentAccount()
     let nameShow = (account?.nameShow.isEmpty ?? true) ? (account?.name ?? "") : (account?.nameShow ?? "")
     let target = self.target
     let pending = allowsImages ? images : []
     let watermark = Self.watermarkType()
+    // 网页上传不支持水印选项。上传前就确定通道，遇到错误或验证要求都不能二次提交。
+    let web = pending.isEmpty || watermark == "0"
     Task { @MainActor in
       do {
         self.diagnosis = .init(step: .target)
@@ -615,44 +614,47 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
         }
         try TiebaReplyAPI.validateTarget(forumId: target.forumId, forumName: target.forumName,
           threadId: target.threadId, postId: target.postId, subPostId: target.subPostId, replyUserId: target.replyUserId)
-        self.diagnosis = .init(step: .upload)
+        let floor = try await TiebaWebReplyAPI.resolveFloor(target.parentFloor, thread: target.threadId,
+          parent: target.postId, forum: target.forumId)
+        self.diagnosis = .init(step: .upload, web: web)
         var tokens: [String] = []
         for (index, url) in pending.enumerated() {
           self.statusLabel.text = "正在上传图片 \(index + 1)/\(pending.count)…"
           guard identity == TiebaBackgroundSnapshot.shared.replyIdentity() else { throw TiebaReplyFailure.accountChanged }
-          let uploaded = try await TiebaImageUploadAPI.upload(
-            fileURL: url, forumName: target.forumName, watermarkType: watermark, identity: identity)
-          tokens.append(uploaded.contentToken)
+          if web {
+            let info = try await TiebaWebReplyAPI.upload(file: url, thread: target.threadId, identity: identity)
+            tokens.append(info)
+          } else {
+            let uploaded = try await TiebaImageUploadAPI.upload(
+              fileURL: url, forumName: target.forumName, watermarkType: watermark, identity: identity)
+            tokens.append(uploaded.contentToken)
+          }
         }
         self.diagnosis = .init(step: .login)
         self.statusLabel.text = "正在校验账号…"
         let tbs = try await TiebaSession.authorizeReply(identity)
         self.statusLabel.text = "正在发送…"
         // 先把待确认状态写入草稿，应用在提交中被终止也不会误当作从未发送。
-        self.diagnosis = .init(step: .submitting)
+        self.diagnosis = .init(step: .submitting, web: web)
         self.saveDraft()
         guard self.savedDraft?.diagnosis?.step == .submitting else {
           self.diagnosis = nil
           throw TiebaReplyError(message: "无法保存待确认状态，未发送回复。")
         }
-        var content = prefix + text
-        if tokens.isEmpty == false {
-          content += (text.isEmpty ? "" : "\n") + tokens.joined(separator: "\n")
+        let result: TiebaReplyResult
+        if web {
+          result = try await TiebaWebReplyAPI.submit(thread: target.threadId, forum: target.forumId,
+            name: target.forumName, author: nameShow, parent: target.postId, floor: floor,
+            child: target.subPostId, recipient: target.replyUserName, body: text, images: tokens,
+            token: tbs, identity: identity)
+        } else {
+          let content = ([text] + tokens).filter { !$0.isEmpty }.joined(separator: "\n")
+          result = try await TiebaReplyAPI.addPost(content: content, forumId: target.forumId,
+            forumName: target.forumName, threadId: target.threadId, nameShow: nameShow,
+            snapshot: identity, tbs: tbs)
         }
-        let result = try await TiebaReplyAPI.addPost(
-          content: content,
-          forumId: target.forumId,
-          forumName: target.forumName,
-          threadId: target.threadId,
-          nameShow: nameShow,
-          snapshot: identity,
-          tbs: tbs,
-          postId: target.postId,
-          subPostId: target.subPostId,
-          replyUserId: target.replyUserId
-        )
         TiebaUserProfileViewController.replyRevision += 1
-        self.diagnosis = .init(step: .received)
+        self.diagnosis = .init(step: .received, web: web)
         await self.verify(result)
       } catch {
         self.isSending = false
@@ -671,6 +673,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
         } else {
           message = error.localizedDescription
         }
+        self.diagnosis?.web = web
         self.saveDraft()
         self.updateState()
         TiebaSceneHaptics.fire("action-fail")

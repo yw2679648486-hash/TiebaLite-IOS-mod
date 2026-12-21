@@ -413,6 +413,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       forumName: thread.forumName,
       threadId: threadId,
       postId: floorPost?.id,
+      parentFloor: floorPost?.floor,
       subPostId: child?.id,
       replyUserId: child?.authorId ?? floorPost?.authorId,
       replyUserName: child?.displayName,

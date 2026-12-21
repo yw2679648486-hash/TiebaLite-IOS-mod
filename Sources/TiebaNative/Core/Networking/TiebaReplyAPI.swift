@@ -20,6 +20,7 @@ struct TiebaReplyResult: Sendable, Codable, Equatable {
 
 struct TiebaReplyReads: Codable, Equatable, Sendable {
   enum Result: String, Codable, Sendable {
+    case authorMissing = "编号匹配但缺作者", authorMismatch = "编号匹配但作者不符", mainPost = "编号对应主题首楼"
     case skipped = "未完成", missing = "未查到", recorded = "有记录", failed = "查询失败", mismatch = "页面不匹配"
   }
   var located: Result = .skipped
@@ -29,6 +30,22 @@ struct TiebaReplyReads: Codable, Equatable, Sendable {
     if attempt == 0 { located = result } else { page = result }
   }
   var incomplete: Bool { [located, history, page].contains { $0 == .failed || $0 == .mismatch } }
+  var unmatchedID: Bool {
+    for result in [located, page] {
+      switch result {
+      case .authorMissing, .authorMismatch, .mainPost: return true
+      default: break
+      }
+    }
+    return false
+  }
+
+  mutating func markUnconfirmed(_ attempt: Int, row: TiebaThreadPost?, author: String) {
+    guard let row else { mark(attempt, .missing); return }
+    if row.authorId.isEmpty || row.authorId == "0" { mark(attempt, .authorMissing) }
+    else if row.authorId != author { mark(attempt, .authorMismatch) }
+    else { mark(attempt, .mainPost) }
+  }
 }
 
 /// 诊断只允许固定状态和数字错误码。用户原文、账号、帖子编号、服务器原文均不放入。
@@ -37,17 +54,20 @@ struct TiebaReplyDiagnosis: Codable, Equatable, Sendable {
     case target = "检查回复对象", upload = "上传图片", login = "登录校验"
     case submitting = "已进入提交阶段，结果未知", unknown = "未取得有效回执"
     case received = "已校验并收到编号", previous = "核对已有编号"
+    case noIdentifier = "网页端未返回编号"
     case account = "账号发生变化", verification = "需要安全验证"
     case rejected = "贴吧拒绝提交", restricted = "贴吧返回限制提示"
   }
   var step: Step
   var code: Int32?
   var reads: TiebaReplyReads?
-  var uncertain: Bool { step == .submitting || step == .unknown }
+  var web: Bool?
+  var uncertain: Bool { step == .submitting || step == .unknown || step == .noIdentifier }
 
   func summary(floor: Bool, nested: Bool, images: Bool) -> String {
     let kind = nested ? "楼中楼" : (floor ? "楼层" : "主题")
-    var parts = ["TiebaLite v2.8", kind, images ? "带图" : "无图", step.rawValue]
+    let route = web.map { $0 ? "网页提交" : "客户端提交" } ?? "旧草稿"
+    var parts = ["TiebaLite v2.9", route, kind, images ? "带图" : "无图", step.rawValue]
     if let code { parts.append("错误码 \(code)") }
     if let reads {
       parts += ["编号定位 \(reads.located.rawValue)", "个人记录 \(reads.history.rawValue)", "分页复查 \(reads.page.rawValue)"]
@@ -58,9 +78,12 @@ struct TiebaReplyDiagnosis: Codable, Equatable, Sendable {
 
 enum TiebaReplyFailure: LocalizedError, Sendable {
   case accountChanged, invalidSession, loginRejected(Int32), verification, restricted, rejected(Int32), badReceipt
+  case noIdentifier, invalidTarget
 
   var diagnosis: TiebaReplyDiagnosis {
     switch self {
+    case .noIdentifier: return .init(step: .noIdentifier)
+    case .invalidTarget: return .init(step: .target)
     case .accountChanged: return .init(step: .account)
     case .invalidSession: return .init(step: .login)
     case .loginRejected(let code): return .init(step: .login, code: code)
@@ -79,6 +102,8 @@ enum TiebaReplyFailure: LocalizedError, Sendable {
     case .verification: return "贴吧要求安全验证。请在官方贴吧完成验证并核对原帖。"
     case .restricted: return "贴吧返回了限制提示，请到官方贴吧查看详情。"
     case .rejected(let code): return "贴吧拒绝了本次回复（\(code)）。请到官方贴吧查看详情。"
+    case .invalidTarget: return "回复对象或附件信息不完整，未发送回复。请重新打开原帖。"
+    case .noIdentifier: return "贴吧网页端返回了成功状态，但没有回复编号。请到官方原帖核对，避免重复发送。"
     case .badReceipt: return "没有取得有效的回复编号，无法确定是否已发布。请先到官方原帖核对，避免重复发送。"
     }
   }
@@ -124,6 +149,7 @@ enum TiebaReplyAPI {
           if page.subPosts.contains(where: { $0.id == receipt.postId && $0.authorId == author }) {
             return .floor(page, receipt.postId)
           }
+          reads.markUnconfirmed(attempt, row: page.subPosts.first { $0.id == receipt.postId }, author: author)
         } else {
           let page = try await TiebaThreadAPI.replyPage(threadId: receipt.threadId,
             pid: attempt == 0 ? receipt.postId : nil)
@@ -135,11 +161,14 @@ enum TiebaReplyAPI {
           if page.posts.contains(where: { $0.id == receipt.postId && $0.authorId == author && $0.floor != 1 }) {
             return .thread(page, attempt == 0 ? .asc : .desc, receipt.postId)
           }
+          reads.markUnconfirmed(attempt, row: page.posts.first { $0.id == receipt.postId }, author: author)
         }
-        reads.mark(attempt, .missing)
       } catch { reads.mark(attempt, .failed) }
     }
     guard TiebaBackgroundSnapshot.shared.uid == author else { return changed }
+    if reads.unmatchedID {
+      return .pending("找到了相同编号，但无法核实作者或楼层。请到官方原帖核对。", reads)
+    }
     if let historyHint { return .pending(historyHint, reads) }
     return .pending(reads.incomplete ? "部分查询未完成，无法确认回复是否可见。请稍后重新核对。" :
       "贴吧返回了编号，但原帖和最近回复里都未查到。请勿重复发送，可到官方原帖核对。", reads)
