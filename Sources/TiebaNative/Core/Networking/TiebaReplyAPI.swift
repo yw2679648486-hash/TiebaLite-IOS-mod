@@ -62,16 +62,20 @@ struct TiebaReplyDiagnosis: Codable, Equatable, Sendable {
   var code: Int32?
   var reads: TiebaReplyReads?
   var web: Bool?
+  /// 提交后共核对了几轮。旧草稿没有这个字段。
+  var rounds: Int?
   var uncertain: Bool { step == .submitting || step == .unknown || step == .noIdentifier }
 
   func summary(floor: Bool, nested: Bool, images: Bool) -> String {
     let kind = nested ? "楼中楼" : (floor ? "楼层" : "主题")
     let route = web.map { $0 ? "网页提交" : "客户端提交" } ?? "旧草稿"
-    var parts = ["TiebaLite v2.9", route, kind, images ? "带图" : "无图", step.rawValue]
+    let version = Bundle.main.object(forInfoDictionaryKey: "TiebaLiteModVersion") as? String ?? "未知"
+    var parts = ["TiebaLite v\(version)", route, kind, images ? "带图" : "无图", step.rawValue]
     if let code { parts.append("错误码 \(code)") }
     if let reads {
       parts += ["编号定位 \(reads.located.rawValue)", "个人记录 \(reads.history.rawValue)", "分页复查 \(reads.page.rawValue)"]
     }
+    if let rounds { parts.append("核对 \(rounds) 轮") }
     return parts.joined(separator: " · ")
   }
 }

@@ -521,7 +521,16 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     saveDraft()
     updateState()
     statusLabel.text = "正在核对回复…"
-    let outcome = await TiebaReplyAPI.check(result, author: author, parent: target.postId, forum: target.forumId)
+    // 刚提交的回复可能还没同步到读接口，未查到时隔几秒再查。全程只读，不会重发。
+    let delays: [Double] = diagnosis?.step == .received ? [2, 4, 8] : [0]
+    var outcome = TiebaReplyCheck.pending("尚未核对这条回复。", TiebaReplyReads())
+    for (round, delay) in delays.enumerated() {
+      if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+      if round > 0 { statusLabel.text = "还没查到，正在第 \(round + 1) 次核对…" }
+      outcome = await TiebaReplyAPI.check(result, author: author, parent: target.postId, forum: target.forumId)
+      diagnosis?.rounds = round + 1
+      guard case .pending = outcome, author == TiebaBackgroundSnapshot.shared.uid else { break }
+    }
     spinner.stopAnimating()
     if case .pending(let reason, let reads) = outcome {
       diagnosis?.reads = reads

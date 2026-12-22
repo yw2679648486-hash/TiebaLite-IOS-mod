@@ -13,6 +13,11 @@ enum TiebaWebReplyAPI {
     }
   }
 
+  /// 不设置时 URLSession 会发出 CFNetwork 默认标识，与移动网页表单不符。
+  private static let userAgent =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
+    + "(KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
   private static let session: URLSession = {
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
@@ -90,10 +95,14 @@ enum TiebaWebReplyAPI {
     request.httpShouldHandleCookies = false
     request.setValue(cookies, forHTTPHeaderField: "Cookie")
     request.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
-    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+    request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+    request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+    request.setValue("no-cache", forHTTPHeaderField: "Pragma")
     request.setValue("zh-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
     request.setValue("https://tieba.baidu.com", forHTTPHeaderField: "Origin")
-    request.setValue("https://tieba.baidu.com/p/\(thread)", forHTTPHeaderField: "Referer")
+    request.setValue("https://tieba.baidu.com/p/\(thread)?lp=5028&mo_device=1&is_jingpost=0&pn=1&",
+                     forHTTPHeaderField: "Referer")
     request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
     request.httpBody = Data(TiebaRoutePath.formBody(fields).utf8)
     try Task.checkCancellation()
