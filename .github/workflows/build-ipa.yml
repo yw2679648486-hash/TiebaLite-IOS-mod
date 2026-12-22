@@ -12,9 +12,20 @@ name: Build iOS Unsigned IPA
 # （codesigning_support.bzl:528）。所以 Build 步现场生成一个
 # 结构合法的占位件，产物是 ad-hoc 签名、无团队标识 —— 侧载工具会重签，不影响安装。
 
+run-name: Build iOS Unsigned IPA (${{ inputs.runner || 'macos-15-intel' }})
+
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: '构建机型（排不上队时换一种；都带 Xcode 26.3）'
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26-intel
+          - macos-26
+          - macos-15
+        default: macos-15-intel
       configuration:
         description: 'Build configuration'
         type: choice
@@ -51,13 +62,13 @@ jobs:
     #   - uses: maxim-lobanov/setup-xcode@v1
     #     with:
     #       xcode-version: '26.2.0'
-    # GitHub 的 macOS arm64 机器（macos-26 / macos-15）长期分配不到（容量紧张），
-    # 改用 Intel 版 macos-15 + 镜像里自带的 Xcode 26；产物仍是 arm64 真机 IPA
-    runs-on: macos-15-intel
+    # 哪种机型空闲不固定：发布脚本会同时提交几种，先开工的留下，其余取消。
+    # 产物都是 arm64 真机 IPA，与构建机架构无关。
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 120
     # 并发键放在 job 级：同一 ref 的构建串行，不会互相取消。
     concurrency:
-      group: ios-build-${{ github.ref }}
+      group: ios-build-${{ github.ref }}-${{ inputs.runner || 'macos-15-intel' }}
       cancel-in-progress: true
     env:
       CONFIGURATION: ${{ inputs.configuration || 'Release' }}
@@ -68,8 +79,10 @@ jobs:
       - name: Select Xcode 26
         run: |
           ls -d /Applications/Xcode*.app
-          xc=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
-          if [ -z "$xc" ]; then echo "::error::macos-15 镜像里没有 Xcode 26"; exit 1; fi
+          # 固定 26.3，换机型不换编译器；没有时才退回最新的 26.x。
+          xc=/Applications/Xcode_26.3.app
+          [ -d "$xc" ] || xc=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          if [ -z "$xc" ]; then echo "::error::镜像里没有 Xcode 26"; exit 1; fi
           echo "using $xc"
           sudo xcode-select -s "$xc/Contents/Developer"
 
@@ -85,8 +98,9 @@ jobs:
           path: |
             ~/.bazel_cache/disk
             ~/.bazel_cache/repository
-          key: bazel-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelrc', '.bazelversion', 'BUILD.bazel', '**/BUILD.bazel') }}
+          key: bazel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelrc', '.bazelversion', 'BUILD.bazel', '**/BUILD.bazel') }}
           restore-keys: |
+            bazel-${{ runner.os }}-${{ runner.arch }}-
             bazel-${{ runner.os }}-
 
       # ⚠️ 缓存要真的生效，必须让 Bazel 知道去哪读写：之前 actions/cache 只负责存/取
@@ -126,8 +140,13 @@ jobs:
           # Avoid compiling Go and Bazelisk from source on Intel runners.
           mkdir -p "$RUNNER_TEMP/ios-tools"
           tool="$RUNNER_TEMP/ios-tools/bazel"
-          curl -fsSL --retry 3 -o "$tool" https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-darwin-amd64
-          echo "27d346ae674aed387a9b6b8f3b6ebd2aca43af9cf0f751b9544def0c95aeda67  $tool" | shasum -a 256 -c -
+          if [ "$(uname -m)" = arm64 ]; then
+            arch=arm64; sum=c3e737c6728970d967a9b0a06d1314fe1b829224f13ffc2360b9b97dae8db0d8
+          else
+            arch=amd64; sum=27d346ae674aed387a9b6b8f3b6ebd2aca43af9cf0f751b9544def0c95aeda67
+          fi
+          curl -fsSL --retry 3 -o "$tool" "https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-darwin-$arch"
+          echo "$sum  $tool" | shasum -a 256 -c -
           chmod +x "$tool"
           export PATH="$RUNNER_TEMP/ios-tools:$PATH"
           bazel --version
