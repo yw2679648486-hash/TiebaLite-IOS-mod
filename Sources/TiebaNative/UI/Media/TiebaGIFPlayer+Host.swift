@@ -14,8 +14,139 @@ final class TiebaGIFImageView: UIImageView {
 
     /// 复用/换图时调它：停表 + 释放帧缓存 + 清空当前图（对齐 Gifu 的 prepareForReuse 用法）。
     func prepareForGIFReuse() {
+        self.suspendGIF()
         self.gifPlayer.recycle()
         self.image = nil
+    }
+
+    // MARK: 列表播放调度（见 TiebaGIFScheduler）
+
+    /// 下载并起播的动作；nil = 这一格没有动图在排队或播放。
+    private(set) var gifLoad: (@MainActor () -> Void)?
+    /// 正在下载或解析帧表（占一个名额）。
+    var isGIFLoading = false
+
+    /// 登记一张动图，等调度器分配名额。
+    func enqueueGIF(_ load: @escaping @MainActor () -> Void) {
+        self.suspendGIF()
+        self.gifLoad = load
+        TiebaGIFScheduler.shared.add(self)
+    }
+
+    /// 撤掉登记、取消在途下载并停播，保留屏幕上的当前帧。
+    func suspendGIF() {
+        self.gifPlayer.stop()
+        guard self.gifLoad != nil else { return }
+        self.gifLoad = nil
+        self.isGIFLoading = false
+        TiebaGIFScheduler.shared.remove(self)
+        tiebaCancelGifLoad(self)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard self.gifLoad != nil else { return }
+        TiebaGIFScheduler.shared.update()
+    }
+}
+
+/// 列表动图的唯一调度者：谁能下载、谁能播、什么时候停。
+///
+/// 播放中的动图各自按帧推进；没在播的（滚出屏幕、名额已满）不再占用 display link，
+/// 只由这里每 0.25 秒统一看一眼。进入下一页后（window 为 nil）连这一眼也没有。
+@MainActor
+final class TiebaGIFScheduler {
+    static let shared = TiebaGIFScheduler()
+
+    private struct Box { weak var view: TiebaGIFImageView? }
+    private var boxes: [Box] = []
+    private var recheck: Task<Void, Never>?
+
+    private init() {
+        self.installPowerObservers()
+    }
+
+    private func installPowerObservers() {
+        for name in [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] {
+            let _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil, using: { [weak self] _ in
+                Task { @MainActor in
+                    self?.update()
+                }
+            })
+        }
+    }
+
+    func add(_ view: TiebaGIFImageView) {
+        self.boxes.append(Box(view: view))
+        self.update()
+    }
+
+    func remove(_ view: TiebaGIFImageView) {
+        self.boxes.removeAll { $0.view == nil || $0.view === view }
+    }
+
+    /// 重新分配名额。已在播的优先保留，空位按登记顺序（大致自上而下）补上。
+    func update() {
+        self.recheck?.cancel()
+        self.recheck = nil
+        self.boxes.removeAll { $0.view == nil }
+        guard !self.boxes.isEmpty else { return }
+
+        let budget = TiebaPowerBudget.current
+        let limit = TiebaGIFPauseGate.shared.isPaused ? 0 : budget.animations
+        var active: [TiebaGIFImageView] = []
+        var waiting: [TiebaGIFImageView] = []
+        // 还有没在播、但条件变化后可能要播的动图；canStart = 短时间内就可能起播。
+        var pending = false
+        var canStart = false
+        for view in self.boxes.compactMap(\.view) {
+            let player = view.gifPlayer
+            guard view.window != nil else {
+                player.park()
+                continue
+            }
+            if player.didFinishPlayback { continue }
+            let visible = view.tiebaIsVisibleInWindow
+            if !visible { player.park() }
+            if !visible || !(view.isGIFLoading || player.isPlaying) {
+                pending = true
+                if player.isReadyToPlay || budget.loadsAnimations { canStart = true }
+            }
+            guard visible else { continue }
+            if view.isGIFLoading || player.isPlaying {
+                active.append(view)
+            } else {
+                waiting.append(view)
+            }
+        }
+        for view in active.dropFirst(limit) {
+            view.gifPlayer.stop()
+            pending = true
+        }
+        var free = max(0, limit - active.count)
+        for view in waiting where free > 0 {
+            if view.gifPlayer.isReadyToPlay {
+                view.gifPlayer.startListPlayback()
+                free -= 1
+            } else if budget.loadsAnimations, let load = view.gifLoad {
+                load()
+                view.isGIFLoading = true
+                free -= 1
+            }
+        }
+        // 全都在播时不用查：播放器离屏会自己上报。
+        guard pending, !TiebaGIFPauseGate.shared.isPaused else { return }
+        // 省电、发热或省流量时放慢到 15 秒，只为等条件恢复。
+        self.scheduleRecheck(after: limit > 0 && canStart ? 0.25 : 15)
+    }
+
+    private func scheduleRecheck(after seconds: Double) {
+        self.recheck = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(seconds), tolerance: .seconds(seconds * 0.4))
+            } catch { return }
+            self?.update()
+        }
     }
 }
 

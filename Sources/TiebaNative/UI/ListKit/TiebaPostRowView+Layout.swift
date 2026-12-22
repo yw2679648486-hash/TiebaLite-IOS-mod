@@ -451,7 +451,8 @@ extension TiebaPostRowView {
         // 只**暂停**：新显示档还没到，先让上一帧留在屏幕上，避免中间空一帧闪一下
         // （老的 stopAnimatingGIF 也是这个语义：停表但保留当前帧）。帧缓存等到真正换图
         // （tiebaLoadGifImage / prepareForGIFReuse）时才释放。
-        view.gifPlayer.stop()
+        // suspendGIF 还会撤掉排队：否则调度器可能把上一张动图重新播起来。
+        view.suspendGIF()
         // 显示档 = 服务端 cdn_src（对 GIF 即 g=0 静态压缩档，真首帧几十 KB）；
         // 探测到 GIF 再拉 big_cdn_src 动图档起播（见 TiebaNuke「GIF 三档」注）。
         tiebaPostLoadDisplayImage(

@@ -82,6 +82,7 @@ final class TiebaImageSettingsViewController: TiebaFormPageController {
     return [
       TiebaFormSection(
         title: "图片加载",
+        footer: "智能省流量：使用流量或热点时，动图只显示首帧，点开后再下载播放，横滑图片滑到才加载。大图清晰度只影响点开后的大图。",
         rows: [
           picker("imageLoadType", "图片加载策略", Self.loadTypes, fallback: "smart_origin"),
           picker("dataSaverMode", "大图清晰度", Self.dataSaver, fallback: "high"),

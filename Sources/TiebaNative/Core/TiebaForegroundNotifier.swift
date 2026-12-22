@@ -16,6 +16,8 @@ final class TiebaForegroundNotifier {
 
   private var started = false
   private var polling = false
+  /// 频繁切回 App 时至少隔 60 秒才再查一次未读。
+  private var lastPollAt: TimeInterval = -.infinity
   /// 上次轮询所属 uid：登出后 TiebaSession 已清空快照，只有这里还知道该清谁的基线。
   private var lastKnownUid = ""
   private var sessionObserver: NSObjectProtocol?
@@ -38,7 +40,7 @@ final class TiebaForegroundNotifier {
   /// sceneDidBecomeActive 转发（AppDelegate → TiebaAppBootstrap）。start() 尚未
   /// 跑完时交给 start() 的 active 分支补首次轮询，避免冷启动双发。
   func handleDidBecomeActive() {
-    guard started else { return }
+    guard started, ProcessInfo.processInfo.systemUptime - lastPollAt >= 60 else { return }
     poll()
   }
 
@@ -88,6 +90,7 @@ final class TiebaForegroundNotifier {
         Self.log.error("foreground poll failed: \(String(describing: error), privacy: .public)")
         return
       }
+      self.lastPollAt = ProcessInfo.processInfo.systemUptime
       self.refreshTabBadge()
     }
   }

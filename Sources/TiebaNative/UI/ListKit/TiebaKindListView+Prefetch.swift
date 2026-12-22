@@ -59,7 +59,7 @@ extension TiebaKindListContentView: UICollectionViewDataSourcePrefetching {
       last = max(last, index)
     }
     guard last >= 0 else { return 0..<0 }
-    return 0..<min(last + 3, frames.count)
+    return 0..<min(last + 1 + TiebaPowerBudget.current.stripMargin, frames.count)
   }
 
   /// 视口区间（含端点）：同一 runloop 内的连续 willDisplay / didEndDisplaying 合并成一次查询，

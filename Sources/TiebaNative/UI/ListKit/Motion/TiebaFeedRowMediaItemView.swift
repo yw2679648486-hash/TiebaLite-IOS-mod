@@ -122,6 +122,8 @@ final class TiebaFeedRowMediaItemView: UIView {
     syncContextMenuInteraction()
     fullURL = nil
     gifProbeCandidates = []
+    displayRequested = false
+    gifProbeGeneration += 1
     pixelWidth = 0
     pixelHeight = 0
   }
@@ -170,8 +172,11 @@ final class TiebaFeedRowMediaItemView: UIView {
     // GIF 角标：HEAD 探测零流量判定；探测目标是动图档（src_pic），命中即亮标。
     // 卡片只标不播——播放入口在进帖行与大图查看器（见 TiebaNuke「GIF 三档」注）。
     if !isVideoPoster {
-      gifProbeCandidates = [media?.animatedURL, media?.originURL]
-      probeGIFBadge()
+      // 只查一个最可靠的地址，而且等这一格真正取图时才查（横滑没滑到的不查）。
+      let candidates = [media?.animatedURL ?? media?.originURL]
+      if candidates != gifProbeCandidates { displayRequested = false }
+      gifProbeCandidates = candidates
+      if displayRequested { probeGIFBadge() }
     } else {
       gifProbeCandidates = []
     }
@@ -194,6 +199,8 @@ final class TiebaFeedRowMediaItemView: UIView {
   /// [修复 2026-10-06] 原来只探动图档：服务端没下发 src_pic 的卡片（历史/搜索/部分信息流）
   /// 候选为空 → 一次都不探测 → 角标永远不亮。原图档在 GIF 时与动图档同字节（线上 25/25）。
   private var gifProbeCandidates: [URL?] = []
+  /// 这一格是否已经请求过显示图（同一行重新配置时据此恢复角标）。
+  private var displayRequested = false
 
   private func probeGIFBadge() {
     let candidates = gifProbeCandidates
@@ -201,13 +208,15 @@ final class TiebaFeedRowMediaItemView: UIView {
     gifProbeGeneration += 1
     let generation = gifProbeGeneration
     let delayDuringScroll = TiebaFeedScrollGate.shared.isScrolling
+    let budget = TiebaPowerBudget.current
+    let cachedOnly = budget.saving || budget.constrained
     Task { [weak self] in
       // 滚动中延迟 140ms 再探测：高速划过的卡片在复用时 generation 已变，直接跳过零开销。
       if delayDuringScroll {
         try? await Task.sleep(nanoseconds: 140_000_000)
         guard let self, self.gifProbeGeneration == generation else { return }
       }
-      guard await TiebaNuke.firstGIFURL(among: candidates) != nil else { return }
+      guard await TiebaNuke.firstGIFURL(among: candidates, cachedOnly: cachedOnly) != nil else { return }
       guard let self, self.gifProbeGeneration == generation,
             self.gifProbeCandidates == candidates else { return }
       self.gifBadge.isHidden = false
@@ -218,6 +227,8 @@ final class TiebaFeedRowMediaItemView: UIView {
 
   func load(url: URL?, maxPixel: CGFloat) {
     tiebaLoadRowImage(url: url, maxPixel: maxPixel, into: imageView)
+    displayRequested = true
+    probeGIFBadge()
   }
 
   /// 显示档取图：位图按视图尺寸裁切（cover），圆角交给叶子 layer 硬件裁切
@@ -233,6 +244,8 @@ final class TiebaFeedRowMediaItemView: UIView {
       scale: scale,
       into: imageView
     )
+    displayRequested = true
+    probeGIFBadge()
   }
 
   /// 单图 fit 显示档：fit 缩放；圆角同样交给叶子 layer（参数传 0）。

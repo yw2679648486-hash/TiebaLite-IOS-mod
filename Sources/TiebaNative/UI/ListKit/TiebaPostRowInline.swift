@@ -218,7 +218,8 @@ func tiebaLoadGifImage(
 ) {
   // 换图前释放上一个 GIF 的帧缓冲：play() 内部也会先 recycle()，这里显式再调一次
   // 是为了**换图失败/被取消**的路径也不会留下上一个 GIF 的帧（早退分支不走 play）。
-  view.prepareForGIFReuse()
+  // 不清 image：静态首帧留在屏上，慢网下载动图期间不会变成空白。
+  view.gifPlayer.recycle()
   view.clipsToBounds = true
   let key = ObjectIdentifier(view)
   tiebaGifLoadToken &+= 1
@@ -238,15 +239,22 @@ func tiebaLoadGifImage(
   request.priority = view.tiebaIsVisibleInWindow ? .normal : .low
   let imageTask = TiebaNuke.pipeline.imageTask(with: request)
   tiebaGifLoads[key] = (token, imageTask)
-  Task { [weak view] in
-    defer { if tiebaGifLoads[key]?.token == token { tiebaGifLoads[key] = nil } }
+  Task { [weak view, weak host = view] in
+    var started = false
+    defer {
+      if tiebaGifLoads[key]?.token == token {
+        tiebaGifLoads[key] = nil
+        // 下载失败或不是动图：让出播放名额，保留静态图。
+        if !started { host?.suspendGIF() }
+      }
+    }
     guard
       let response = try? await imageTask.response,
       let view, !isStale()
     else { return }
+    // 动图已到手，静态档若还在路上就不必再等，也避免迟到后盖住动画。
+    cancelRequest(for: view)
     view.image = response.container.image
-    let budget = TiebaPowerBudget.current
-    guard !budget.saving, !budget.constrained else { return }
     var bytes = response.container.data
     if bytes?.starts(with: [0x47, 0x49, 0x46, 0x38]) != true {
       if let raw = try? await TiebaNuke.pipeline.data(for: request) { bytes = raw.0 }
@@ -255,7 +263,7 @@ func tiebaLoadGifImage(
     // 首帧静态底已经赋值（上面一行），把它**当第 0 帧交给播放器**：否则播放器会为了
     // 第 0 帧再解一遍（实测 83 帧 / 2.83MB 的真实 GIF：首帧解码+重采样 4~45ms，白做），
     // 而那笔开销原来正好落在主线程上。查看器那条路径早就是这么做的（R3-3）。
-    view.gifPlayer.play(
+    started = view.gifPlayer.play(
       data: data,
       into: view,
       targetSize: targetSize,

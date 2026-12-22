@@ -20,6 +20,8 @@ extension TiebaGIFPlayer {
         self.privateFrames.removeAllObjects()
         self.cachedFrameCountStorage = 0
         self.decoder = nil
+        // 解析途中被回收时没有回调会再来，这里把占用的名额还掉。
+        (self.imageView as? TiebaGIFImageView)?.isGIFLoading = false
         self.imageView = nil
         self.framesTotal = 0
         self.delays = []

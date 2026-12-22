@@ -89,9 +89,14 @@ extension TiebaGIFPlayer {
 
         // 帧表在后台解析；解析完再决定起不起表（单帧 GIF 不起）。
         Task { [weak self] in
-            guard let metadata = await decoder.metadata() else { return }
+            let metadata = await decoder.metadata()
             // 换图 / recycle / 内存告警之后对不上身份 → 结果作废（不是"静默丢"，是明确的代次判定）。
             guard let self, self.decoder === decoder else { return }
+            let host = self.viewerPlayback ? nil : self.imageView as? TiebaGIFImageView
+            guard let metadata else {
+                host?.suspendGIF()
+                return
+            }
             self.framesTotal = metadata.frameCount
             self.delays = metadata.delays
             self.loopCount = metadata.loopCount
@@ -99,6 +104,14 @@ extension TiebaGIFPlayer {
             self.lowPowerTickParity = 0
             guard metadata.frameCount > 1 else {
                 // 单帧 GIF：没有动画可播（屏幕上已是调用方贴好的那一帧），不要白开一条表。
+                host?.suspendGIF()
+                return
+            }
+            self.expandCacheIfSmall()
+            if let host {
+                // 列表里的动图由调度器决定何时起播。
+                host.isGIFLoading = false
+                TiebaGIFScheduler.shared.update()
                 return
             }
             // 起播前先把当前帧与下一帧排进后台队列：第一拍就有帧可上，不用等一次解码。
@@ -120,7 +133,10 @@ extension TiebaGIFPlayer {
         guard self.link == nil else { return }
         // 全局硬暂停期间不起表：否则刚装上就被 tick 第一行摘掉，白转一拍（且每次都得重排解码）。
         guard !shouldPausePlayback else { return }
-        self.link = TiebaSharedDisplayLinkDriver.shared.add(framesPerSecond: .fps(TiebaPowerBudget.current.saving ? 30 : 60)) { [weak self] duration in
+        // 每帧都不短于 1/15 秒的动图用 30Hz 检查就够；更快的才需要 60Hz。
+        let slowFrames = !viewerPlayback && (self.delays.min() ?? 0) >= 0.066
+        let rate = slowFrames || TiebaPowerBudget.current.saving ? 30 : 60
+        self.link = TiebaSharedDisplayLinkDriver.shared.add(framesPerSecond: .fps(rate)) { [weak self] duration in
             self?.tick(duration: Double(duration))
         }
     }
@@ -148,10 +164,42 @@ extension TiebaGIFPlayer {
     }
 
     /// 所有存活播放器重新结算「表该不该转」（由 TiebaGIFPauseGate 调用）。
+    /// 查看器自己恢复；列表动图交给调度器，恢复时同样受名额约束。
     static func pauseReasonsDidChange() {
         for box in self.livePlayers {
-            box.player?.applyPauseState()
+            guard let player = box.player, player.viewerPlayback else { continue }
+            player.applyPauseState()
         }
+        TiebaGIFScheduler.shared.update()
+    }
+
+    /// 调度器分配到名额：从停下的那一帧继续。
+    func startListPlayback() {
+        guard self.link == nil, !self.didFinishPlayback, self.isReadyToPlay else { return }
+        self.didPurgeWhileOffscreen = false
+        self.requestFrame(at: self.frameIndex)
+        self.requestFrame(at: (self.frameIndex + 1) % self.frameCount)
+        self.startLink()
+    }
+
+    /// 离屏：彻底停表并释放帧缓存（回到屏幕由调度器重新起播）。
+    func park() {
+        self.stop()
+        self.purgeFramesWhileOffscreen()
+    }
+
+    /// 小动图把缓冲窗放大到全部帧，循环时直接复用，不再反复解码。
+    private func expandCacheIfSmall() {
+        guard self.shouldResizeFrames else { return }
+        // aspectFill 的帧会比目标框更长，按首帧比例折算，避免长条动图低估内存。
+        var ratio = 1.0
+        if self.contentMode == .scaleAspectFill, let size = self.imageView?.image?.size, size.width > 0, size.height > 0 {
+            let fill = (size.width / size.height) / (self.targetSize.width / self.targetSize.height)
+            ratio = Double(max(fill, 1 / fill))
+        }
+        let bytes = Double(self.targetSize.width * self.targetSize.height) * 4 * ratio * Double(self.framesTotal)
+        guard bytes <= Double(Self.fullCacheBytes) else { return }
+        self.frames.countLimit = max(self.frames.countLimit, self.framesTotal)
     }
 
     /// 停止播放但**保留当前帧**（对齐 Gifu 的 stopAnimatingGIF）。
@@ -175,7 +223,12 @@ extension TiebaGIFPlayer {
         //    （cell 只会 prepareForReuse，重复上屏时 apply() 因同模型早退、不再走 layoutImages），
         //    表现就是"滚回来那张 GIF 不动了"。
         if !self.isOnScreen {
-            self.purgeFramesWhileOffscreen()
+            if self.viewerPlayback {
+                self.purgeFramesWhileOffscreen()
+            } else {
+                self.park()
+                TiebaGIFScheduler.shared.update()
+            }
             return
         }
         self.didPurgeWhileOffscreen = false
@@ -193,13 +246,15 @@ extension TiebaGIFPlayer {
             self.frameIndex += 1
             didAdvance = true
             if self.frameIndex >= self.frameCount {
-                self.frameIndex = 0
                 self.completedLoops += 1
                 // loopCount == 0 是无限循环（GIF 约定）。有限次数播完就停住并保留最后一帧。
                 if self.loopCount > 0 && self.completedLoops >= self.loopCount {
+                    self.frameIndex = self.frameCount - 1
+                    self.didFinishPlayback = true
                     self.stop()
                     break
                 }
+                self.frameIndex = 0
             }
         }
 

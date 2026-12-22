@@ -106,6 +106,14 @@ final class TiebaGIFPlayer {
     /// GIF 字节魔数（"GIF8"，与 TiebaNuke.sniffGIFMagic 同一口径）。
     static let gifMagic: [UInt8] = [0x47, 0x49, 0x46, 0x38]
 
+    /// 小动图缓存全部帧的内存上限（每张）：第一遍解完后循环播放不再解码。
+    static let fullCacheBytes = 6 * 1024 * 1024
+
+    /// 帧表已就位、可以直接起播。
+    var isReadyToPlay: Bool {
+        return self.decoder != nil && self.framesTotal > 1 && self.delays.count == self.framesTotal
+    }
+
     var isPlaying: Bool {
         guard let link else { return false }
         return !link.isPaused
@@ -161,6 +169,8 @@ final class TiebaGIFPlayer {
     func purgeFrameCache() {
         if let sharedFrames {
             sharedFrames.inFlight.removeAll(keepingCapacity: true)
+            // 只有自己在用时才真的放掉位图（小动图会缓存全部帧）。
+            if sharedFrames.refCount <= 1 { sharedFrames.cache.removeAllObjects() }
         } else {
             self.privateFrames.removeAllObjects()
         }

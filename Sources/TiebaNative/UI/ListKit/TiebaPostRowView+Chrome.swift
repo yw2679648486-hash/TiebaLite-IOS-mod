@@ -58,7 +58,10 @@ extension TiebaPostRowView {
       // 在延时后代次/模型都对不上，直接丢；只有停稳在屏幕上的图才真正发探测。
       try? await Task.sleep(for: .milliseconds(120))
       guard let self, self.gifProbeGenerations[probeKey] == generation, self.model === model else { return }
-      guard let playURL = await TiebaNuke.firstGIFURL(among: candidates) else { return }
+      let budget = TiebaPowerBudget.current
+      guard let playURL = await TiebaNuke.firstGIFURL(
+        among: candidates, cachedOnly: budget.saving || budget.constrained
+      ) else { return }
       // 身份判定用视图**强持有**的 model，不用 appliedModel（weak）：页缓存淘汰/整页重发
       // 会让 weak 引用变 nil，于是"nil !== model"被误判成"这行已经换内容"，
       // 探测结果被丢弃 → 角标不亮、动画不起播，且没有任何日志（本轮查到的静默路径之一）。
@@ -72,14 +75,18 @@ extension TiebaPostRowView {
         target.width = min(target.width, naturalPixelSize.width / screenScale)
         target.height = min(target.height, naturalPixelSize.height / screenScale)
       }
-      tiebaLoadGifImage(
-        playURL,
-        targetSize: target,
-        contentMode: .scaleAspectFill,
-        frameBufferSize: 8,
-        into: view,
-        isStale: { [weak self] in self?.model !== model }
-      )
+      // 只登记，不立刻下载：由调度器按“在屏 + 名额 + 省电/省流量状态”决定何时下载和播放。
+      view.enqueueGIF { [weak self, weak view] in
+        guard let view else { return }
+        tiebaLoadGifImage(
+          playURL,
+          targetSize: target,
+          contentMode: .scaleAspectFill,
+          frameBufferSize: 8,
+          into: view,
+          isStale: { [weak self] in self?.model !== model }
+        )
+      }
     }
   }
 

@@ -431,7 +431,8 @@ private final class TiebaEmoticonRunDelegate {
     let animated = image.bigSrc.isEmpty ? nil : TiebaPhotoItem.normalizedURL(image.bigSrc)
     let origin = image.originSrc.isEmpty ? nil : TiebaPhotoItem.normalizedURL(image.originSrc)
     guard let animated, animated != display else {
-      return [display, origin]
+      // 只查一次：原图档对动图必然命中，显示档则多半是静态首帧。
+      return [origin ?? display]
     }
     return [animated]
   }

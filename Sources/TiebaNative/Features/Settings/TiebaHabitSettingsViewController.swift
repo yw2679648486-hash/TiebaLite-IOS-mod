@@ -288,7 +288,7 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
       ),
       TiebaFormSection(
         title: "性能与省电",
-        footer: "智能均衡仅在非计费 Wi-Fi 或有线网络预读帖子。省电时减少图片预取，视频改为点按播放。系统低电量或设备升温时自动降低负载。",
+        footer: "智能均衡仅在非计费 Wi-Fi 或有线网络预读帖子。列表最多同时播放 2 张动图。省电时减少图片预取，动图只显示首帧，动图和视频改为点按播放。系统低电量或设备升温时自动降低负载。",
         rows: [
           picker("powerMode", "性能模式", table: Self.powerModes,
             value: TiebaPreferences.string("powerMode", allowed: Self.powerModes.map(\.value), default: "balanced"),

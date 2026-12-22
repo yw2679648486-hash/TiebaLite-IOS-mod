@@ -95,6 +95,8 @@ struct TiebaPowerBudget: Sendable {
   let saving: Bool
   let hot: Bool
   let constrained: Bool
+  /// 「智能省流量」+ 蜂窝/热点：只推迟大块的动图与没滑到的图，静态图本来就是最小档。
+  let savesTraffic: Bool
   private static let lock = NSLock()
   nonisolated(unsafe) private static var recoverAt: TimeInterval = 0
 
@@ -110,10 +112,18 @@ struct TiebaPowerBudget: Sendable {
     let path = TiebaNetworkMonitor.shared.snapshot()
     let saving = hot || mode == "saving" || process.isLowPowerModeEnabled || thermal == .fair
     return Self(fast: !saving && mode == "fast" && !path.isConstrained,
-                saving: saving, hot: hot, constrained: path.isConstrained || !path.isConnected)
+                saving: saving, hot: hot, constrained: path.isConstrained || !path.isConnected,
+                savesTraffic: path.isExpensive
+                  && (TiebaPreferenceSnapshot.string("imageLoadType") ?? "smart_origin") == "smart_origin")
   }
 
   var images: Int { hot || constrained ? 0 : saving ? 3 : fast ? 32 : 10 }
+  /// 列表里最多同时播放几张动图。
+  var animations: Int { saving ? 0 : fast ? .max : 2 }
+  /// 列表是否自动下载完整动图；为 false 时只显示静态首帧，点开大图仍可播放。
+  var loadsAnimations: Bool { !saving && !constrained && !savesTraffic }
+  /// 横滑图片带在可见范围外多取几格。
+  var stripMargin: Int { saving || constrained || savesTraffic ? 0 : 2 }
   var bitmaps: Int { hot ? 0 : saving ? 2 : fast ? 16 : 6 }
   var details: Int {
     if saving || constrained { return 0 }

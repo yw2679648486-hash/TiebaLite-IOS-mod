@@ -597,7 +597,7 @@ extension TiebaFeedRowView {
       last = max(last, index)
     }
     guard last >= first else { return }
-    let margin = 2
+    let margin = TiebaPowerBudget.current.stripMargin
     let scale = max(traitCollection.displayScale, 1)
     for index in max(first - margin, 0)...min(last + margin, frames.count - 1) {
       guard stripLoadedIndexes.insert(index).inserted,

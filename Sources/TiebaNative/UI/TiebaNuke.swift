@@ -134,7 +134,10 @@ public final class TiebaNukePipelineDelegate: ImagePipeline.Delegate, Sendable {
         Self.clearPrefetchRetryState(for: key)
         return
       }
-      guard let delay = Self.nextPrefetchRetryDelay(for: key) else { return }
+      // 省电、发热、低数据或断网时不为预取重试；真正滑到时展示侧会自己请求。
+      let budget = TiebaPowerBudget.current
+      guard !budget.saving, !budget.constrained,
+            let delay = Self.nextPrefetchRetryDelay(for: key) else { return }
       let request = task.request
       let pipeline = pipeline
 #if DEBUG
@@ -144,7 +147,8 @@ public final class TiebaNukePipelineDelegate: ImagePipeline.Delegate, Sendable {
 #endif
       Task.detached(priority: .utility) {
         try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-        guard Task.isCancelled == false else { return }
+        let budget = TiebaPowerBudget.current
+        guard Task.isCancelled == false, !budget.saving, !budget.constrained else { return }
         let retry = pipeline.imageTask(with: request)
         _ = try? await retry.response
       }
@@ -159,7 +163,7 @@ public final class TiebaNukePipelineDelegate: ImagePipeline.Delegate, Sendable {
   }
 
   private static let prefetchRetryStates = TiebaMutex<[String: PrefetchRetryState]>([:])
-  private static let prefetchRetryDelays: [TimeInterval] = [0.75, 2.0, 5.0]
+  private static let prefetchRetryDelays: [TimeInterval] = [2.0]
 
   private static func nextPrefetchRetryDelay(for key: String) -> TimeInterval? {
     let now = Date().timeIntervalSince1970
@@ -793,7 +797,14 @@ public enum TiebaNuke {
   /// 候选由调用方按「有独立动图档就只探它，没有才补原图档」构造（见
   /// TiebaPostRowText.gifProbeCandidates / TiebaPhotoBrowserImageLoader.gifProbeCandidates）：
   /// 常态一张图只花一次 HEAD，不放大列表的探测流量。
-  public static func firstGIFURL(among candidates: [URL?]) async -> URL? {
+  /// - parameter cachedOnly: 只用已有结论，不发请求（省电/低数据时的列表角标）。
+  public static func firstGIFURL(among candidates: [URL?], cachedOnly: Bool = false) async -> URL? {
+    if cachedOnly {
+      await ensureGIFProbeResultsLoaded()
+      return gifProbeResults.withLock { results in
+        candidates.compactMap { $0 }.first { results[$0]?.value == true }
+      }
+    }
     var seen = Set<URL>()
     for candidate in candidates {
       guard let url = candidate, seen.insert(url).inserted else { continue }

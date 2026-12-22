@@ -170,11 +170,14 @@ private let isIpad: Bool = {
         // 只在 update() 里读一次快照会让这次切换要等到下次动画起停才生效。
         // 收到变化就重算一次帧率上限——update() 内部会比对 preferredFrameRateRange，
         // 没变就不写，不会引起额外唤醒。
-        let _ = NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: nil, using: { [weak self] _ in
-            Task { @MainActor in
-                self?.update()
-            }
-        })
+        // 发热同理：帧率上限也取决于 thermalState。
+        for name in [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] {
+            let _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil, using: { [weak self] _ in
+                Task { @MainActor in
+                    self?.update()
+                }
+            })
+        }
     }
 
     private func requestUpdate() {
@@ -207,6 +210,8 @@ private let isIpad: Bool = {
                 displayLink.add(to: .main, forMode: .common)
             }
             if #available(iOS 15.0, *) {
+                var limitsTo30 = TiebaPowerBudget.current.saving
+                if case let .fps(fps) = maxFramesPerSecond, fps <= 30 { limitsTo30 = true }
                 let maxFps = Float(Self.activeScreenMaximumFramesPerSecond())
                 if maxFps > 61.0 {
                     var frameRateRange: CAFrameRateRange
@@ -230,12 +235,20 @@ private let isIpad: Bool = {
                     // （.fps(20) 之类）不该被强行拉高；30 只是天花板。
                     // 本驱动是**唯一**的显示链路（TiebaStatusNode 已并入），所以这一处
                     // 覆盖全仓所有逐帧动画，不需要每个调用点各写一遍。
-                    if TiebaPowerBudget.current.saving {
+                    if limitsTo30 {
                         frameRateRange = CAFrameRateRange(minimum: 1.0, maximum: 30.0, preferred: 30.0)
                     }
                     
                     if displayLink.preferredFrameRateRange != frameRateRange {
                         displayLink.preferredFrameRateRange = frameRateRange
+                    }
+                } else {
+                    // 60Hz 机型同样在只剩慢动图或省电时降到 30Hz。
+                    let range: CAFrameRateRange = limitsTo30
+                        ? CAFrameRateRange(minimum: 1.0, maximum: 30.0, preferred: 30.0)
+                        : .default
+                    if displayLink.preferredFrameRateRange != range {
+                        displayLink.preferredFrameRateRange = range
                     }
                 }
             }
@@ -278,8 +291,9 @@ private let isIpad: Bool = {
                     switch request.framesPerSecond {
                     case let .fps(value):
                         let secondsPerFrame = 1.0 / CGFloat(value)
-                        itemDuration = secondsPerFrame
                         request.lastDuration += duration
+                        // 链路被降到 30Hz 时按真实流逝时间推进，否则 60fps 的动图会慢放一半。
+                        itemDuration = max(Double(secondsPerFrame), request.lastDuration)
                         if request.lastDuration >= secondsPerFrame * 0.95 {
                         } else {
                             continue loop
@@ -304,9 +318,8 @@ private let isIpad: Bool = {
                 self.requests.remove(at: index)
             }
             
-            if self.requests.isEmpty {
-                self.isUpdateRequested = true
-            }
+            // 快的动画结束后重算帧率，别让剩下的慢动图继续按高刷跑。
+            self.isUpdateRequested = true
         }
         
         self.isProcessingEvent = false
