@@ -285,9 +285,11 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
         let page = try await TiebaThreadAPI.page(
           threadId: self.threadId,
           page: self.currentPage + 1,
-          postId: nil,
+          // 倒序按最后一楼往前接，期间有新回复也不会错位或漏楼。
+          postId: self.sort == .desc ? self.posts.last?.id : nil,
           seeLz: self.seeLz,
           sort: self.sort,
+          total: self.totalPages,
           preferCache: !self.isUserRefresh
         )
         guard generation == self.loadGeneration else { return }

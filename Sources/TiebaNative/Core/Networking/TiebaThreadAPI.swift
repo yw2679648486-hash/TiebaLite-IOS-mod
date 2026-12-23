@@ -248,12 +248,15 @@ enum TiebaThreadAPI {
     postId: String?,
     seeLz: Bool,
     sort: TiebaThreadSort,
+    total: Int = 0,
     preferCache: Bool = true
   ) async throws -> TiebaThreadPage {
     guard threadId.isEmpty == false else { throw TiebaForumAPIError.invalidURL }
+    let serverPage = Self.serverPage(page, postId: postId, sort: sort, total: total)
     let scope = cacheScope(
       threadId: threadId,
       page: page,
+      serverPage: serverPage,
       postId: postId,
       seeLz: seeLz,
       sort: sort
@@ -264,12 +267,13 @@ enum TiebaThreadAPI {
          maxStale: TiebaPageCacheKind.thread.maxStale
        ),
        TiebaPageCache.isScopeCurrent(scope),
-       let cached = try? await decodePageData(entry.payload, threadId: threadId, page: page) {
+       let cached = try? await decodePageData(entry.payload, threadId: threadId, page: page, sort: sort) {
       if entry.isFresh() == false {
         scheduleRevalidate(
           scope: scope,
           threadId: threadId,
           page: page,
+          serverPage: serverPage,
           postId: postId,
           seeLz: seeLz,
           sort: sort
@@ -281,12 +285,12 @@ enum TiebaThreadAPI {
     do {
       let data = try await fetchRawPageData(
         threadId: threadId,
-        page: page,
+        page: serverPage,
         postId: postId,
         seeLz: seeLz,
         sort: sort
       )
-      let result = try await decodePageData(data, threadId: threadId, page: page)
+      let result = try await decodePageData(data, threadId: threadId, page: page, sort: sort)
       if TiebaPageCache.isScopeCurrent(scope) {
         TiebaPageCache.shared.storeInBackground(
           scope: scope,
@@ -302,16 +306,26 @@ enum TiebaThreadAPI {
            scope: scope,
            maxStale: TiebaPageCacheKind.thread.maxStale
          ),
-         let cached = try? await decodePageData(entry.payload, threadId: threadId, page: page) {
+         let cached = try? await decodePageData(entry.payload, threadId: threadId, page: page, sort: sort) {
         return cached
       }
       throw error
     }
   }
 
+  /// 界面页码 → 接口页码（2026-12-23 实测 /c/f/pb/page）：
+  ///  · 带 pid 时，0 才包含该楼本身；其他页码只返回它之后（倒序为之前）的楼层。
+  ///  · 倒序时接口页码仍按正序编号，1 是最早的一页。0 是最新一页，往下依次递减。
+  private static func serverPage(_ page: Int, postId: String?, sort: TiebaThreadSort, total: Int) -> Int {
+    if postId?.isEmpty == false { return page <= 1 ? 0 : 1 }
+    guard sort == .desc else { return page }
+    return page <= 1 ? 0 : max(1, total - page + 1)
+  }
+
   private static func cacheScope(
     threadId: String,
     page: Int,
+    serverPage: Int,
     postId: String?,
     seeLz: Bool,
     sort: TiebaThreadSort
@@ -322,7 +336,7 @@ enum TiebaThreadAPI {
       postId ?? "",
       seeLz ? "lz" : "all",
       String(sort.rawValue),
-    ].joined(separator: "\u{1F}")
+    ].joined(separator: "\u{1F}") + (serverPage == page ? "" : "\u{1F}pn\(serverPage)")
     return TiebaPageCache.scope(kind: .thread, pageKey: pageKey)
   }
 
@@ -330,6 +344,7 @@ enum TiebaThreadAPI {
     scope: TiebaPageCacheScope,
     threadId: String,
     page: Int,
+    serverPage: Int,
     postId: String?,
     seeLz: Bool,
     sort: TiebaThreadSort
@@ -348,13 +363,13 @@ enum TiebaThreadAPI {
       guard TiebaPageCache.isScopeCurrent(scope),
             let data = try? await fetchRawPageData(
         threadId: threadId,
-        page: page,
+        page: serverPage,
         postId: postId,
         seeLz: seeLz,
         sort: sort
       ) else { return }
       guard TiebaPageCache.isScopeCurrent(scope),
-            (try? await decodePageData(data, threadId: threadId, page: page)) != nil else { return }
+            (try? await decodePageData(data, threadId: threadId, page: page, sort: sort)) != nil else { return }
       // L1 内存 + 后台落盘：用户等这页时直接内存命中。
       TiebaPageCache.shared.storeInBackground(
         scope: scope,
@@ -371,9 +386,11 @@ enum TiebaThreadAPI {
 
   // 写入后按回执定位，不读取旧缓存，也不与写入前的请求合并。
   static func replyPage(threadId: String, pid: String?) async throws -> TiebaThreadPage {
-    let data = try await fetchRawPageData(threadId: threadId, page: 1, postId: pid,
-                                          seeLz: false, sort: pid == nil ? .desc : .asc, checkingReply: true)
-    return try await decodePageData(data, threadId: threadId, page: 1)
+    let sort: TiebaThreadSort = pid == nil ? .desc : .asc
+    let data = try await fetchRawPageData(
+      threadId: threadId, page: serverPage(1, postId: pid, sort: sort, total: 0), postId: pid,
+      seeLz: false, sort: sort, checkingReply: true)
+    return try await decodePageData(data, threadId: threadId, page: 1, sort: sort)
   }
 
   private static func fetchRawPageData(
@@ -424,7 +441,8 @@ enum TiebaThreadAPI {
   private static func decodePageData(
     _ data: Data,
     threadId: String,
-    page: Int
+    page: Int,
+    sort: TiebaThreadSort
   ) async throws -> TiebaThreadPage {
     let started = DispatchTime.now().uptimeNanoseconds
     let result = try await Task.detached(priority: .userInitiated) {
@@ -436,7 +454,7 @@ enum TiebaThreadAPI {
         )
       }
       guard response.hasData else { throw TiebaForumAPIError.invalidResponse }
-      return makePage(response.data, threadId: threadId, page: page)
+      return makePage(response.data, threadId: threadId, page: page, sort: sort)
     }.value
     TiebaPageCache.debugDidDecode(kind: .thread, pageKey: threadId, started: started)
     return result
@@ -500,7 +518,8 @@ enum TiebaThreadAPI {
   private static func makePage(
     _ data: Tieba_PbPage_PbPageResponseData,
     threadId: String,
-    page: Int
+    page: Int,
+    sort: TiebaThreadSort
   ) -> TiebaThreadPage {
     var result = TiebaThreadPage()
     let users = userMap(data.userList)
@@ -543,6 +562,11 @@ enum TiebaThreadAPI {
     result.current = current
     result.total = total
     result.hasMore = total > 0 ? current < total : data.page.hasMore_p == 1
+    if sort == .desc {
+      // 倒序回来的页码和 has_more 都不可信：页码用界面自己的，读到主楼或空页即到底。
+      result.current = page
+      result.hasMore = !data.postList.isEmpty && !data.postList.contains { $0.floor == 1 }
+    }
     return result
   }
 

@@ -9,7 +9,7 @@ import UIKit
 extension TiebaThreadViewController {
 
   /// 只看楼主 / 排序：只重取回复（主贴卡与工具栏整块不动，也不出现骨架）。
-  /// 与 reload() 的区别只有两点：keepMain（不覆盖钉住的主贴）与不换页键。
+  /// 与 reload() 的区别：keepMain（不覆盖钉住的主贴），并且不带楼层锚点。
   func reloadReplies() {
     // 点了就换：作废在飞的旧请求（代际自增）而不是被 isLoading 挡回去——挡回去的话
     // 药丸已显示新档位、列表还是上一次的内容（用户实证"残留切换前的内容"）。
@@ -59,7 +59,8 @@ extension TiebaThreadViewController {
           page: page,
           postId: nil,
           seeLz: self.seeLz,
-          sort: self.sort
+          sort: self.sort,
+          total: self.totalPages
         )
         guard generation == self.loadGeneration else { return }
         self.apply(result, replacing: true, generation: generation)
@@ -75,8 +76,7 @@ extension TiebaThreadViewController {
     }
   }
 
-  /// keepMain = 只看楼主/正序倒序的"只换回复"：主贴引用与页键都不动（换页键会让
-  /// 列表走整页 reload，观感像整页重新加载了一遍——用户实证）。
+  /// keepMain = 只看楼主/正序倒序的"只换回复"：主贴引用不动，也不出现骨架。
   func apply(
     _ page: TiebaThreadPage,
     replacing: Bool,
@@ -126,7 +126,12 @@ extension TiebaThreadViewController {
       // 可见 GIF 从第 0 帧重播、滚动位置可能弹动）。
       // 同页键 + 行数变化走的是另一条路（TiebaKindListView.setPage 的 isSamePage 分支）：
       // diff 追加 + 可见行重配 → 页码等行内内容照样刷新，但 cell 不重建。
-      publish(fresh: (replacing && !keepMain) || trimmed)
+      //
+      // 切排序 / 只看楼主也必须换键（v3.4）：主贴身份不变，同页键下它的 cell 不会重配，
+      // 排序按钮会一直停在旧档位；正序与倒序只是换位置时，行下标也会错位。
+      // 旧模型带着旧下标，一并作废重造。
+      if replacing, keepMain { discardReuseMemoForAppearance() }
+      publish(fresh: replacing || trimmed)
     }
     floatingBar.configure(
       hasAgree: thread?.hasAgree ?? false,

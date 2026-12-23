@@ -42,7 +42,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   private let method = SendMethod.current
   private var webSender: TiebaWebReplySender?
-  private var webCover: UIView?
+  private var webHost: UIView?
   private var sendTask: Task<Void, Never>?
   /// 还没点「发布」，此时可以安全停止。
   private var canStop = false
@@ -572,6 +572,10 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       }
       isSending = false
       updateState()
+      if diagnosis?.web == true, diagnosis?.step == .received {
+        showUnseen(reason)
+        return
+      }
       let hint = result.message.isEmpty || result.message.contains("发送成功") ? "" : "\n贴吧提示：\(result.message.prefix(120))"
       let alert = UIAlertController(title: "暂未确认回复可见",
         message: "\(reason)\(hint)\n回复编号：\(result.postId)\n草稿已保留。重新核对只会查询，不会再次发送。",
@@ -667,27 +671,27 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     }
   }
 
-  /// 网页必须留在窗口里才会正常运行，所以垫在编辑器底下，再盖一层背景色。
+  /// 网页必须留在窗口里才会运行，但任何时候都不能露出来：放进 1 点大小的裁切容器，
+  /// 再调到几乎全透明。v3.3 用背景色遮挡，在真机的半屏弹窗里没有挡住。
   private func stage(_ webView: UIView) {
-    let cover = webCover ?? UIView()
-    if webCover == nil {
-      cover.backgroundColor = .systemBackground
-      cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-      webCover = cover
-    }
-    cover.frame = view.bounds
-    view.insertSubview(cover, at: 0)
-    webView.frame = view.bounds
-    webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    let host = webHost ?? UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+    host.clipsToBounds = true
+    host.alpha = 0.01
+    host.isUserInteractionEnabled = false
+    host.accessibilityElementsHidden = true
+    webHost = host
+    view.insertSubview(host, at: 0)
+    webView.autoresizingMask = []
+    webView.frame = CGRect(origin: .zero, size: view.bounds.size)
     webView.accessibilityElementsHidden = true
-    view.insertSubview(webView, at: 0)
+    host.addSubview(webView)
   }
 
   private func closeWebSender() {
     webSender?.close()
     webSender = nil
-    webCover?.removeFromSuperview()
-    webCover = nil
+    webHost?.removeFromSuperview()
+    webHost = nil
     sendTask = nil
     canStop = false
   }
@@ -705,6 +709,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     statusLabel.text = "等待安全验证…"
     let holder = UIView(frame: CGRect(x: 0, y: 0, width: 304, height: 380))
     webView.frame = holder.bounds
+    webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     webView.accessibilityElementsHidden = false
     holder.addSubview(webView)
     let dialog = TiebaReplyDialogViewController(
@@ -723,6 +728,24 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     }
     diagnosis = .init(step: .received, web: true)
     await verify(TiebaReplyResult(threadId: target.threadId, postId: postId, message: ""))
+  }
+
+  /// 网页已确认发出，只是读接口暂时没查到。这里不给「继续编辑」，以免重复发送。
+  private func showUnseen(_ reason: String) {
+    typealias Action = TiebaReplyDialogViewController.Action
+    let summary = diagnosis?.summary(
+      floor: target.postId != nil, nested: target.subPostId != nil, images: !images.isEmpty)
+    present(TiebaReplyDialogViewController(
+      symbol: "clock.badge.checkmark", title: "已发送，暂时没查到",
+      message: reason + "\n贴吧网页已确认发出，请不要重复发送。", actions: [
+        Action(title: "完成", style: .primary) { [weak self] in self?.finishOutside(message: "已发送") },
+        Action(title: "再查一次") { [weak self] in self?.handleSend() },
+        Action(title: "打开官方原帖核对") { [weak self] in self?.openOfficialThread(copyText: false) },
+        Action(title: "复制脱敏诊断", style: .cancel) {
+          TiebaClipboard.setString(summary ?? "")
+          TiebaStatusPill.shared.show(message: "已复制，不含账号、正文和帖子编号", style: .info)
+        },
+      ]), animated: true)
   }
 
   private func showWebFailure(_ error: Error) {
