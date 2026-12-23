@@ -6,6 +6,8 @@
 //   发送时先逐张上传（TiebaImageUploadAPI），再把 `#(pic,id,宽,高)` 接在正文后面。
 // 获得编号后只读核对，确认可见再收起；未确认时保留草稿。
 // 楼中楼回复使用独立的子回复编号和收件人显示名。
+// v3.2 起默认改为网页发送：第三方接口提交会被贴吧静默删除并可能封号，所以正文交给
+// 官方网页或官方 App，由用户在那里发布。直接发送只在设置里手动打开后使用。
 import UIKit
 import ImageIO
 
@@ -26,8 +28,19 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     var title: String
   }
 
+  /// 发送方式（设置 → 使用习惯 → 阅读与贴子）。
+  enum SendMethod: String {
+    case web, official, direct
+    static let preferenceKey = "replySendMethod"
+    static var current: SendMethod {
+      SendMethod(rawValue: TiebaPreferences.string(
+        preferenceKey, allowed: ["web", "official", "direct"], default: "web")) ?? .web
+    }
+  }
+
   private static let maxImages = 9
 
+  private let method = SendMethod.current
   private let target: Target
   private let onSuccess: (TiebaReplyCheck) -> Void
   private let titleLabel = UILabel()
@@ -239,7 +252,8 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     imageButton.setImage(UIImage(systemName: "photo"), for: .normal)
     imageButton.accessibilityLabel = "图片"
     imageButton.addTarget(self, action: #selector(handleAddImage), for: .touchUpInside)
-    imageButton.isHidden = allowsImages == false
+    // 网页和官方 App 都读不到这里选的图片，只在直接发送时提供入口。
+    imageButton.isHidden = allowsImages == false || method != .direct
     statusLabel.font = .preferredFont(forTextStyle: .footnote)
     statusLabel.textColor = .secondaryLabel
     statusLabel.textAlignment = .right
@@ -299,8 +313,15 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   private func updateState() {
     placeholderLabel.isHidden = textView.text.isEmpty == false
     let hasContent = trimmedText.isEmpty == false || images.isEmpty == false
-    sendButton.setTitle(uncertain ? "查看状态" : (receipt == nil ? "发送" : "重新核对"), for: .normal)
-    sendButton.isEnabled = !picking && (hasContent || locked) && !isSending
+    let sendTitle: String
+    switch method {
+    case .web: sendTitle = "网页发送"
+    case .official: sendTitle = "去官方发送"
+    case .direct: sendTitle = "发送"
+    }
+    sendButton.setTitle(uncertain ? "查看状态" : (receipt == nil ? sendTitle : "重新核对"), for: .normal)
+    // 网页和官方 App 里也能直接写，正文为空时同样允许打开。
+    sendButton.isEnabled = !picking && (hasContent || locked || method != .direct) && !isSending
     sendButton.alpha = isSending ? 0 : 1
     textView.isEditable = !isSending && !locked
     cancelButton.setTitle(isSending && receipt != nil ? "收起" : "取消", for: .normal)
@@ -447,7 +468,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     present(alert, animated: true)
   }
 
-  private func openOfficialThread(copyText: Bool) {
+  private func openOfficialThread(copyText: Bool, opened: (@MainActor () -> Void)? = nil) {
     guard author == TiebaBackgroundSnapshot.shared.uid,
           let tid = Int64(target.threadId), tid > 0 else { return }
     var link = "https://tieba.baidu.com/p/\(tid)"
@@ -462,8 +483,8 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     saveDraft()
     if copyText { TiebaClipboard.setString(trimmedText) }
     UIApplication.shared.open(url, options: [:]) { ok in
-      if !ok {
-        Task { @MainActor in TiebaStatusPill.shared.show(message: "无法打开官方原帖", style: .error) }
+      Task { @MainActor in
+        if ok { opened?() } else { TiebaStatusPill.shared.show(message: "无法打开官方原帖", style: .error) }
       }
     }
   }
@@ -585,7 +606,65 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     }
   }
 
+  /// 在官方网页里发送。这里只打开帖子，发布由用户在网页里完成。
+  private func openWebReply() {
+    let identity = TiebaBackgroundSnapshot.shared.replyIdentity()
+    guard !author.isEmpty, identity.uid == author, !identity.bduss.isEmpty else {
+      statusLabel.text = "登录状态已变，请重新打开"
+      return
+    }
+    guard TiebaWebReplyViewController.pageURL(threadId: target.threadId, postId: target.postId) != nil else {
+      TiebaStatusPill.shared.show(message: "帖子信息不完整，请刷新后再试", style: .info)
+      return
+    }
+    saveDraft()
+    let place = target.postId == nil || target.postId == ""
+      ? "点一下网页里的回复框" : "找到要回复的那条，点它的「回复」"
+    var hint = trimmedText.isEmpty ? "\(place)，写好后点「发布」。" : "\(place)，再点右上角「填入正文」，确认后点「发布」。"
+    if !images.isEmpty { hint += "图片需要在网页里重新选择。" }
+    let page = TiebaWebReplyViewController(
+      threadId: target.threadId, postId: target.postId, draft: trimmedText,
+      hint: hint, identity: identity
+    ) { [weak self] in self?.askIfSent() }
+    let navigation = UINavigationController(rootViewController: page)
+    navigation.modalPresentationStyle = .fullScreen
+    present(navigation, animated: true)
+  }
+
+  /// 网页和官方 App 的发送结果这里读不到，由用户确认后再清除草稿。
+  private func askIfSent() {
+    let alert = UIAlertController(
+      title: "回复已经发出了吗？",
+      message: "这里读不到发送结果。选「还没发」会保留草稿。", preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "还没发", style: .cancel))
+    alert.addAction(UIAlertAction(title: "已发出", style: .default) { [weak self] _ in
+      self?.finishOutside()
+    })
+    present(alert, animated: true)
+  }
+
+  private func finishOutside() {
+    completed = true
+    autosave?.cancel()
+    try? FileManager.default.removeItem(at: draftFile)
+    for image in images { try? FileManager.default.removeItem(at: image) }
+    if author == TiebaBackgroundSnapshot.shared.uid { TiebaUserProfileViewController.replyRevision += 1 }
+    dismiss(animated: true) {
+      TiebaStatusPill.shared.show(message: "刷新帖子即可查看回复", style: .info)
+    }
+  }
+
   @objc private func handleSend() {
+    if !locked, method != .direct {
+      guard !picking, !isSending else { return }
+      TiebaSceneHaptics.fire("press")
+      if method == .web {
+        openWebReply()
+      } else {
+        openOfficialThread(copyText: !trimmedText.isEmpty) { [weak self] in self?.askIfSent() }
+      }
+      return
+    }
     let text = trimmedText
     guard !picking, !isSending, !text.isEmpty || !images.isEmpty || locked else { return }
     if uncertain {

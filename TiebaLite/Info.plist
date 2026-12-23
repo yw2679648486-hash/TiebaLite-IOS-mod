@@ -14,7 +14,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>TiebaLiteModVersion</key>
-	<string>3.1</string>
+	<string>3.2</string>
 	<key>CFBundleDisplayName</key>
 	<string>TiebaLite</string>
 	<key>CFBundleExecutable</key>
@@ -118,6 +118,8 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>在网页回帖里选择「拍照」添加图片时需要使用相机。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Allow $(PRODUCT_NAME) to access your microphone</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

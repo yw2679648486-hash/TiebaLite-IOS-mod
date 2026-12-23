@@ -112,6 +112,14 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
     ("relative", "相对时间（刚刚、x分钟前）"), ("absolute", "绝对时间（年-月-日 时:分）"),
   ]
 
+  /// 回帖发送方式；取值见 TiebaReplyComposerViewController.SendMethod。
+  private static let replyMethods: [(value: String, label: String)] = [
+    ("web", "内置网页（推荐）"), ("official", "官方 App"), ("direct", "直接发送（有封号风险）"),
+  ]
+  private static var replyMethod: String {
+    TiebaPreferences.string("replySendMethod", allowed: replyMethods.map(\.value), default: "web")
+  }
+
   /// 三页合计展示的全部偏好键（行 id 与键逐字同名；在屏时被别处改写要即时回推）。
   /// 跨页共用一份：详情页各自只渲染自己那页的行，setValue 对不在屏的行无害。
   private static let preferenceKeys = [
@@ -121,7 +129,7 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
     "hideMedia",
     "imageGridLayout",
     "showBothUsername", "showShortcutInThread", "threadShowForumName", "forumFabFunction",
-    "timestampStyle",
+    "timestampStyle", "replySendMethod",
     "showIpLocation", "showLevelBadge", "showLevelTitle", "hideBlockedContent", "blockVideo",
     "filterAdThreads", "filterDeletedThreads", "filterReplyFeedCards", "imageFadeIn",
     "searchImageRatio", "searchImagePortrait916", "searchCardTwoLine", "cardContentFlush",
@@ -197,6 +205,7 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
     setFlag("exploreShowHot", default: true)
     setFlag("exploreShowConcern", default: true)
     setFlag("exploreShowSquare", default: true)
+    form.setValue(id: "replySendMethod", value: Self.replyMethod)
     form.setValue(
       id: "startTab",
       value: TiebaPreferences.string(
@@ -346,6 +355,16 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
           toggle(
             "tabBarMinimizeEnabled", "底栏滚动收纳", "menubar.rectangle", default: true,
             subtitle: "上滑收起底部栏、下滑恢复；关闭后底栏常驻"),
+        ]
+      ),
+      TiebaFormSection(
+        title: "回帖",
+        footer: "内置网页会打开贴吧官方电脑版网页，由你在网页里点「发布」。官方 App 会复制正文并打开原帖。"
+          + "直接发送走第三方接口，回复可能被贴吧静默删除，账号也有被封禁的风险。",
+        rows: [
+          picker(
+            "replySendMethod", "发送方式", table: Self.replyMethods, value: Self.replyMethod,
+            icon: "paperplane.fill"),
         ]
       ),
       TiebaFormSection(
