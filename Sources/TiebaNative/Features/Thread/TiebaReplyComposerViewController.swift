@@ -6,8 +6,8 @@
 //   发送时先逐张上传（TiebaImageUploadAPI），再把 `#(pic,id,宽,高)` 接在正文后面。
 // 获得编号后只读核对，确认可见再收起；未确认时保留草稿。
 // 楼中楼回复使用独立的子回复编号和收件人显示名。
-// v3.2 起默认改为网页发送：第三方接口提交会被贴吧静默删除并可能封号，所以正文交给
-// 官方网页或官方 App，由用户在那里发布。直接发送只在设置里手动打开后使用。
+// 第三方接口提交会被贴吧静默删除并可能封号，所以默认由后台的官方网页发出
+//（TiebaWebReplySender），也可以改用官方 App。旧接口只在设置里手动打开后使用。
 import UIKit
 import ImageIO
 
@@ -41,6 +41,12 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   private static let maxImages = 9
 
   private let method = SendMethod.current
+  private var webSender: TiebaWebReplySender?
+  private var webCover: UIView?
+  private var sendTask: Task<Void, Never>?
+  /// 还没点「发布」，此时可以安全停止。
+  private var canStop = false
+  private weak var verification: TiebaReplyDialogViewController?
   private let target: Target
   private let onSuccess: (TiebaReplyCheck) -> Void
   private let titleLabel = UILabel()
@@ -252,8 +258,8 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     imageButton.setImage(UIImage(systemName: "photo"), for: .normal)
     imageButton.accessibilityLabel = "图片"
     imageButton.addTarget(self, action: #selector(handleAddImage), for: .touchUpInside)
-    // 网页和官方 App 都读不到这里选的图片，只在直接发送时提供入口。
-    imageButton.isHidden = allowsImages == false || method != .direct
+    // 官方 App 读不到这里选的图片。
+    imageButton.isHidden = allowsImages == false || method == .official
     statusLabel.font = .preferredFont(forTextStyle: .footnote)
     statusLabel.textColor = .secondaryLabel
     statusLabel.textAlignment = .right
@@ -315,17 +321,15 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     let hasContent = trimmedText.isEmpty == false || images.isEmpty == false
     let sendTitle: String
     switch method {
-    case .web: sendTitle = "网页发送"
     case .official: sendTitle = "去官方发送"
-    case .direct: sendTitle = "发送"
+    case .web, .direct: sendTitle = "发送"
     }
     sendButton.setTitle(uncertain ? "查看状态" : (receipt == nil ? sendTitle : "重新核对"), for: .normal)
-    // 网页和官方 App 里也能直接写，正文为空时同样允许打开。
-    sendButton.isEnabled = !picking && (hasContent || locked || method != .direct) && !isSending
+    sendButton.isEnabled = !picking && (hasContent || locked) && !isSending
     sendButton.alpha = isSending ? 0 : 1
     textView.isEditable = !isSending && !locked
-    cancelButton.setTitle(isSending && receipt != nil ? "收起" : "取消", for: .normal)
-    cancelButton.isEnabled = !picking && (!isSending || receipt != nil)
+    cancelButton.setTitle(canStop ? "停止" : (isSending && receipt != nil ? "收起" : "取消"), for: .normal)
+    cancelButton.isEnabled = !picking && (!isSending || receipt != nil || canStop)
     imageStrip.isUserInteractionEnabled = !isSending && !locked
     officialButton.isEnabled = !isSending && !picking
     emoticonButton.isEnabled = !isSending && !locked
@@ -490,6 +494,10 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   }
 
   @objc private func handleCancel() {
+    if canStop {
+      sendTask?.cancel()
+      return
+    }
     collapsed = isSending && receipt != nil
     if collapsed { saveDraft() }
     dismiss(animated: true)
@@ -606,32 +614,175 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     }
   }
 
-  /// 在官方网页里发送。这里只打开帖子，发布由用户在网页里完成。
-  private func openWebReply() {
+  // MARK: - 网页发送
+
+  /// 界面不变，由后台的官方网页发出（见 TiebaWebReplySender）。受阻时只弹原生卡片。
+  private func sendThroughWeb() {
+    let text = trimmedText
+    guard !text.isEmpty || !images.isEmpty else { return }
     let identity = TiebaBackgroundSnapshot.shared.replyIdentity()
     guard !author.isEmpty, identity.uid == author, !identity.bduss.isEmpty else {
       statusLabel.text = "登录状态已变，请重新打开"
       return
     }
-    guard TiebaWebReplyViewController.pageURL(threadId: target.threadId, postId: target.postId) != nil else {
-      TiebaStatusPill.shared.show(message: "帖子信息不完整，请刷新后再试", style: .info)
-      return
-    }
     saveDraft()
-    let place = target.postId == nil || target.postId == ""
-      ? "点一下网页里的回复框" : "找到要回复的那条，点它的「回复」"
-    var hint = trimmedText.isEmpty ? "\(place)，写好后点「发布」。" : "\(place)，再点右上角「填入正文」，确认后点「发布」。"
-    if !images.isEmpty { hint += "图片需要在网页里重新选择。" }
-    let page = TiebaWebReplyViewController(
-      threadId: target.threadId, postId: target.postId, draft: trimmedText,
-      hint: hint, identity: identity
-    ) { [weak self] in self?.askIfSent() }
-    let navigation = UINavigationController(rootViewController: page)
-    navigation.modalPresentationStyle = .fullScreen
-    present(navigation, animated: true)
+    view.endEditing(true)
+    isSending = true
+    canStop = true
+    spinner.startAnimating()
+    updateState()
+
+    let sender = TiebaWebReplySender()
+    webSender = sender
+    stage(sender.webView)
+    sender.onProgress = { [weak self] text in self?.statusLabel.text = text }
+    sender.onVerification = { [weak self] needed in self?.showVerification(needed) }
+    sender.willPublish = { [weak self] in
+      guard let self else { throw CancellationError() }
+      guard identity == TiebaBackgroundSnapshot.shared.replyIdentity() else {
+        throw TiebaReplyFailure.accountChanged
+      }
+      // 先把待确认状态写入草稿，应用在提交中被终止也不会误当作从未发送。
+      self.diagnosis = .init(step: .submitting, web: true)
+      self.saveDraft()
+      guard self.savedDraft?.diagnosis?.step == .submitting else {
+        throw TiebaWebReplySender.Failure.unavailable("无法保存待确认状态。")
+      }
+      self.canStop = false
+      self.updateState()
+    }
+    let request = TiebaWebReplySender.Request(
+      threadId: target.threadId, postId: target.postId.flatMap { $0.isEmpty ? nil : $0 },
+      subPostId: target.subPostId.flatMap { $0.isEmpty ? nil : $0 },
+      text: text, images: allowsImages ? images : [], identity: identity)
+    sendTask = Task { @MainActor [weak self] in
+      do {
+        let postId = try await sender.send(request)
+        self?.closeWebSender()
+        await self?.finishWebSend(postId)
+      } catch {
+        self?.closeWebSender()
+        self?.showWebFailure(error)
+      }
+    }
   }
 
-  /// 网页和官方 App 的发送结果这里读不到，由用户确认后再清除草稿。
+  /// 网页必须留在窗口里才会正常运行，所以垫在编辑器底下，再盖一层背景色。
+  private func stage(_ webView: UIView) {
+    let cover = webCover ?? UIView()
+    if webCover == nil {
+      cover.backgroundColor = .systemBackground
+      cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+      webCover = cover
+    }
+    cover.frame = view.bounds
+    view.insertSubview(cover, at: 0)
+    webView.frame = view.bounds
+    webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    webView.accessibilityElementsHidden = true
+    view.insertSubview(webView, at: 0)
+  }
+
+  private func closeWebSender() {
+    webSender?.close()
+    webSender = nil
+    webCover?.removeFromSuperview()
+    webCover = nil
+    sendTask = nil
+    canStop = false
+  }
+
+  /// 安全验证只能由用户完成。卡片里只放验证区域，通过后自动继续发送。
+  private func showVerification(_ needed: Bool) {
+    guard let webView = webSender?.webView else { return }
+    guard needed else {
+      stage(webView)
+      verification?.dismiss(animated: true)
+      verification = nil
+      statusLabel.text = "验证通过，正在继续发送…"
+      return
+    }
+    statusLabel.text = "等待安全验证…"
+    let holder = UIView(frame: CGRect(x: 0, y: 0, width: 304, height: 380))
+    webView.frame = holder.bounds
+    webView.accessibilityElementsHidden = false
+    holder.addSubview(webView)
+    let dialog = TiebaReplyDialogViewController(
+      symbol: "checkmark.shield", title: "需要安全验证",
+      message: "请按提示完成贴吧的验证，通过后会自动继续发送。", content: holder,
+      actions: [.init(title: "取消发送", style: .cancel) { [weak self] in self?.sendTask?.cancel() }])
+    verification = dialog
+    present(dialog, animated: true)
+  }
+
+  private func finishWebSend(_ postId: String?) async {
+    TiebaUserProfileViewController.replyRevision += 1
+    guard let postId else {
+      finishOutside(message: "已发送，刷新帖子即可查看")
+      return
+    }
+    diagnosis = .init(step: .received, web: true)
+    await verify(TiebaReplyResult(threadId: target.threadId, postId: postId, message: ""))
+  }
+
+  private func showWebFailure(_ error: Error) {
+    isSending = false
+    spinner.stopAnimating()
+    let failure = error as? TiebaWebReplySender.Failure
+    diagnosis = failure == .unknown ? .init(step: .unknown, web: true) : nil
+    saveDraft()
+    updateState()
+    if error is CancellationError {
+      statusLabel.text = "已停止，没有发送"
+      return
+    }
+    TiebaSceneHaptics.fire("action-fail")
+
+    typealias Action = TiebaReplyDialogViewController.Action
+    let retry = Action(title: "再试一次", style: .primary) { [weak self] in self?.handleSend() }
+    let keep = Action(title: "保留草稿", style: .cancel)
+    let official = Action(title: "复制正文，去官方 App 发送") { [weak self] in
+      guard let self else { return }
+      self.openOfficialThread(copyText: !self.trimmedText.isEmpty) { [weak self] in self?.askIfSent() }
+    }
+    let unsent = "\n回复没有发出，草稿已保留。"
+    let dialog: TiebaReplyDialogViewController
+    switch failure {
+    case .offline(let reason):
+      dialog = .init(symbol: "wifi.exclamationmark", title: "没有连上贴吧",
+        message: reason + unsent, actions: [retry, keep])
+    case .loginExpired:
+      dialog = .init(symbol: "person.crop.circle.badge.exclamationmark", title: "登录已失效",
+        message: "贴吧没有认出当前账号，请重新登录后再发送。" + unsent, actions: [
+          Action(title: "重新登录", style: .primary) { [weak self] in
+            self?.dismiss(animated: true) { TiebaNavigator.shared.navigate(.login) }
+          }, official, keep])
+    case .rejected(let reason):
+      dialog = .init(symbol: "exclamationmark.bubble", title: "贴吧没有接受这条回复",
+        message: (reason.isEmpty ? "贴吧没有说明原因。" : reason) + unsent,
+        actions: [official, Action(title: "返回修改", style: .cancel)])
+    case .unavailable(let reason):
+      dialog = .init(symbol: "exclamationmark.triangle", title: "这次没能发出",
+        message: reason + unsent, actions: [retry, official, keep])
+    case .unknown:
+      dialog = .init(symbol: "questionmark.circle", title: "发送结果不明",
+        message: "已经点了发布，但没等到贴吧的结果。请先核对原帖，避免重复发送。", actions: [
+          Action(title: "打开官方原帖核对", style: .primary) { [weak self] in
+            self?.openOfficialThread(copyText: false)
+          },
+          Action(title: "已核对没有发出，恢复编辑") { [weak self] in
+            self?.diagnosis = nil
+            self?.saveDraft()
+            self?.updateState()
+          }, Action(title: "关闭", style: .cancel)])
+    case nil:
+      dialog = .init(symbol: "exclamationmark.triangle", title: "这次没能发出",
+        message: error.localizedDescription, actions: [keep])
+    }
+    present(dialog, animated: true)
+  }
+
+  /// 官方 App 的发送结果这里读不到，由用户确认后再清除草稿。
   private func askIfSent() {
     let alert = UIAlertController(
       title: "回复已经发出了吗？",
@@ -643,14 +794,14 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     present(alert, animated: true)
   }
 
-  private func finishOutside() {
+  private func finishOutside(message: String = "刷新帖子即可查看回复") {
     completed = true
     autosave?.cancel()
     try? FileManager.default.removeItem(at: draftFile)
     for image in images { try? FileManager.default.removeItem(at: image) }
     if author == TiebaBackgroundSnapshot.shared.uid { TiebaUserProfileViewController.replyRevision += 1 }
     dismiss(animated: true) {
-      TiebaStatusPill.shared.show(message: "刷新帖子即可查看回复", style: .info)
+      TiebaStatusPill.shared.show(message: message, style: .info)
     }
   }
 
@@ -659,7 +810,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       guard !picking, !isSending else { return }
       TiebaSceneHaptics.fire("press")
       if method == .web {
-        openWebReply()
+        sendThroughWeb()
       } else {
         openOfficialThread(copyText: !trimmedText.isEmpty) { [weak self] in self?.askIfSent() }
       }

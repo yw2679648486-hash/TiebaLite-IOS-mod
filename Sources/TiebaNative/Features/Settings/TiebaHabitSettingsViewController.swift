@@ -114,7 +114,7 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
 
   /// 回帖发送方式；取值见 TiebaReplyComposerViewController.SendMethod。
   private static let replyMethods: [(value: String, label: String)] = [
-    ("web", "内置网页（推荐）"), ("official", "官方 App"), ("direct", "直接发送（有封号风险）"),
+    ("web", "App 内发送（推荐）"), ("official", "官方 App"), ("direct", "旧接口（有封号风险）"),
   ]
   private static var replyMethod: String {
     TiebaPreferences.string("replySendMethod", allowed: replyMethods.map(\.value), default: "web")
@@ -359,8 +359,8 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
       ),
       TiebaFormSection(
         title: "回帖",
-        footer: "内置网页会打开贴吧官方电脑版网页，由你在网页里点「发布」。官方 App 会复制正文并打开原帖。"
-          + "直接发送走第三方接口，回复可能被贴吧静默删除，账号也有被封禁的风险。",
+        footer: "App 内发送在后台用贴吧官方网页发出，遇到安全验证会弹窗。官方 App 会复制正文并打开原帖。"
+          + "旧接口的回复可能被贴吧静默删除，账号也有被封禁的风险。",
         rows: [
           picker(
             "replySendMethod", "发送方式", table: Self.replyMethods, value: Self.replyMethod,
