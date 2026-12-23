@@ -152,14 +152,13 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     }
     composer.modalPresentationStyle = .pageSheet
     if let sheet = composer.sheetPresentationController {
-      // 系统会把键盘高度另外加上去：半屏档加键盘等于整屏，所以用按内容算的矮档，仍可上拉展开。
+      // 系统会把键盘高度另外加上去：半屏档加键盘等于整屏，所以用按内容算的矮档。
+      // 只留这一档：有 .large 时，再次弹出键盘系统会自动跳过去占满屏幕。
       sheet.detents = [
         .custom(identifier: .init("reply")) { [weak composer] context in
           min(composer?.compactHeight ?? 210, context.maximumDetentValue)
         },
-        .large(),
       ]
-      sheet.prefersGrabberVisible = true
       sheet.prefersScrollingExpandsWhenScrolledToEdge = false
     }
     presenter.present(composer, animated: true)
@@ -254,9 +253,25 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   private var imageStripHeight: NSLayoutConstraint?
 
-  /// 矮档高度 = 标题栏、工具栏和间距 + 约四行正文 + 图片条。
+  /// 正文框高度：随文字从约三行长到约七行，再多就在框内滚动。
+  private var textHeight: CGFloat = 0
+  private var minTextHeight: CGFloat { UIFontMetrics(forTextStyle: .body).scaledValue(for: 92) }
+
+  /// 弹窗高度 = 标题栏、工具栏和间距 + 正文 + 图片条。
   private var compactHeight: CGFloat {
-    120 + UIFontMetrics(forTextStyle: .body).scaledValue(for: 92) + (images.isEmpty ? 0 : 72)
+    120 + max(textHeight, minTextHeight) + (images.isEmpty ? 0 : 72)
+  }
+
+  private func updateTextHeight() {
+    guard textView.bounds.width > 0 else { return }
+    let fit = textView.sizeThatFits(
+      CGSize(width: textView.bounds.width, height: .greatestFiniteMagnitude)).height
+    let height = min(max(fit, minTextHeight), minTextHeight * 2)
+    guard abs(height - max(textHeight, minTextHeight)) > 1 else { return }
+    textHeight = height
+    sheetPresentationController?.animateChanges {
+      sheetPresentationController?.invalidateDetents()
+    }
   }
 
   private func configureToolbar() {
@@ -304,6 +319,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    updateTextHeight()
     textView.becomeFirstResponder()
   }
 
@@ -316,6 +332,7 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
 
   func textViewDidChange(_ textView: UITextView) {
     updateState()
+    updateTextHeight()
     autosave?.cancel()
     autosave = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
