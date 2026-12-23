@@ -49,6 +49,9 @@ final class TiebaSearchHistoryView: UIView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+  /// 没有历史时的提示。
+  var emptyText = "搜索贴吧、帖子和用户"
+
   func configure(
     suggestions: [String],
     history: [TiebaSearchHistory.Item],
@@ -179,7 +182,7 @@ final class TiebaSearchHistoryView: UIView {
     icon.tintColor = palette.textDisabled
     icon.contentMode = .scaleAspectFit
     let label = UILabel()
-    label.text = "搜索贴吧、帖子和用户"
+    label.text = emptyText
     label.font = .preferredFont(forTextStyle: .subheadline)
     label.textColor = palette.base.textSecondary
     let column = UIStackView(arrangedSubviews: [icon, label])

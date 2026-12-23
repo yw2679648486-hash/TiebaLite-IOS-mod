@@ -1,4 +1,4 @@
-// 吧内搜索（旧实现）：系统 UISearchBar + 排序/筛选
+// 吧内搜索（旧实现）：搜索框 + 排序/筛选
 // 菜单（UIMenu）+ 吧维度历史 + 结果（消息行；带 pid 的直达楼中楼）。
 import UIKit
 
@@ -6,16 +6,12 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
   private let forumName: String
   private let forumId: String
 
-  /// 不要标题：搜索词在搜索框里，顶栏只留返回键 + 搜索栏（用户反馈）。
-  /// 空串（而非 nil）= 显式清掉路由表的默认标题。
-  var screenTitle: String? { "" }
+  var screenTitle: String? { "搜索\(forumName)吧" }
 
-  /// 裸 UISearchBar 挂宿主 navigationItem.titleView（占满返回键与尾随项之间的
-  /// 整条；外观/键盘/清空钮由系统承担），外套 TiebaSearchFieldBox 对齐返回键。
-  /// ⚠️ 不用 UISearchController：iOS 26 的 .integrated 把搜索栏摆到**尾随边**
-  ///（SDK 原文 "on the trailing edge"），顶栏中间空一大片（真机实证）。
-  private let searchBarBox = TiebaSearchFieldBox()
-  private var searchBar: UISearchBar { searchBarBox.searchBar }
+  /// 搜索框放在页内（与全站搜索同口径）。原先直接写宿主的 titleView，
+  /// 宿主同步标题栏时会按协议声明把它清掉，于是整页没有搜索的地方。
+  private let queryField = UISearchTextField(frame: .zero)
+  private let queryRow = UIStackView()
   private let toolRow = UIStackView()
   private let sortButton = UIButton(type: .system)
   private let filterButton = UIButton(type: .system)
@@ -53,7 +49,8 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = TiebaChromeTheme.current.background
-    setupSearchBar()
+    setupQueryRow()
+    historyView.emptyText = "搜索本吧的帖子"
     setupToolButtons()
     historyView.onSelect = { [weak self] text in self?.commit(text) }
     historyView.onDelete = { [weak self] text in self?.confirmDeleteHistory(text) }
@@ -70,7 +67,7 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
     stateView.skeletonCount = 6
     list.onListEvent = { [weak self] event in self?.handleEvent(event) }
 
-    for subview in [toolRow, historyView, list, stateView, pill] as [UIView] {
+    for subview in [queryRow, toolRow, historyView, list, stateView, pill] as [UIView] {
       subview.translatesAutoresizingMaskIntoConstraints = false
       view.addSubview(subview)
     }
@@ -81,9 +78,13 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
     toolRow.addArrangedSubview(filterButton)
     toolRow.addArrangedSubview(UIView())
     NSLayoutConstraint.activate([
+      queryRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+      queryRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+      queryRow.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
+      queryRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
       toolRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
       toolRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-      toolRow.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 2),
+      toolRow.topAnchor.constraint(equalTo: queryRow.bottomAnchor, constant: 8),
       toolRow.heightAnchor.constraint(equalToConstant: 34),
       historyView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       historyView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -107,6 +108,12 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
     refreshHistory()
   }
 
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    // 首次进入才弹键盘，从帖子返回时保留搜索结果和阅读位置。
+    if !hasSearched { queryField.becomeFirstResponder() }
+  }
+
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
     // 行宽契约 = 列表宽 − 2×horizontalInset（内缩含内容列居中留白）。
@@ -116,16 +123,27 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
 
   // MARK: - 顶部控件
 
-  /// 搜索栏挂宿主 navigationItem.titleView（本屏 chrome = .standard，宿主即栈里那屏）。
-  private func setupSearchBar() {
-    searchBar.delegate = self
-    searchBar.placeholder = "搜索吧内帖子..."
-    searchBar.returnKeyType = .search
-    searchBar.autocorrectionType = .no
-    guard let host = parent as? TiebaRouteHostViewController else {
-      preconditionFailure("吧内搜索必须挂在 TiebaRouteHostViewController 下")
-    }
-    host.navigationItem.titleView = searchBarBox
+  private func setupQueryRow() {
+    queryField.placeholder = "搜索吧内帖子"
+    queryField.returnKeyType = .search
+    queryField.autocorrectionType = .no
+    queryField.autocapitalizationType = .none
+    queryField.clearButtonMode = .whileEditing
+    queryField.delegate = self
+    let submit = UIButton(type: .system)
+    submit.setTitle("搜索", for: .normal)
+    submit.addTarget(self, action: #selector(submitQuery), for: .touchUpInside)
+    submit.setContentCompressionResistancePriority(.required, for: .horizontal)
+    submit.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    queryRow.spacing = 8
+    queryRow.addArrangedSubview(queryField)
+    queryRow.addArrangedSubview(submit)
+  }
+
+  @objc private func submitQuery() {
+    // 输入法还没上屏的字也算进去。
+    if queryField.markedTextRange != nil { queryField.unmarkText() }
+    commit(queryField.text ?? "")
   }
 
   private func setupToolButtons() {
@@ -210,8 +228,8 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
   private func commit(_ text: String) {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
-    searchBar.text = trimmed
-    searchBar.resignFirstResponder()
+    queryField.text = trimmed
+    queryField.resignFirstResponder()
     keyword = trimmed
     hasSearched = true
     historyView.isHidden = true
@@ -362,13 +380,10 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
   }
 }
 
-// MARK: - UISearchBarDelegate
+// MARK: - UITextFieldDelegate
 
-extension TiebaForumSearchViewController: UISearchBarDelegate {
-  func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) {
-    // 取消按钮：与全站搜索页同口径（裸 UISearchBar 默认不显示），否则下面
-    // searchBarCancelButtonClicked 的「空文本返回 / 清空」两个分支永远不可达。
-    searchBar.showsCancelButton = true
+extension TiebaForumSearchViewController: UITextFieldDelegate {
+  func textFieldDidBeginEditing(_ textField: UITextField) {
     // 提交搜索时 commit 把历史区 isHidden=true，此后无任何代码置回——重新聚焦即恢复入口，
     // 否则改词/清空/失败重试都再也拿不回「全部/收起/清空」。
     historyView.isHidden = false
@@ -376,14 +391,15 @@ extension TiebaForumSearchViewController: UISearchBarDelegate {
     stateView.isHidden = true
   }
 
-  func searchBarTextDidEndEditing(_ searchBar: UISearchBar) {
-    searchBar.showsCancelButton = false
+  func textFieldDidEndEditing(_ textField: UITextField) {
     // 收起键盘：搜过就回结果（历史区让位），没搜过就留在历史区。
     if hasSearched {
       historyView.isHidden = true
       // 最后一次发布是 0 行页时 showList() 的 reveal 会永远挂在 pendingReveal 上（列表/空态/历史
       // 三者全隐藏 ⇒ 整页空白，只能靠再次聚焦脱身），这里按命中数直接给空态。
-      if hits.isEmpty {
+      if hits.isEmpty, isLoading {
+        showState(.loading)
+      } else if hits.isEmpty {
         showState(.empty(
           image: "doc.text.magnifyingglass",
           text: "未找到相关内容",
@@ -395,17 +411,8 @@ extension TiebaForumSearchViewController: UISearchBarDelegate {
     }
   }
 
-  func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
-    searchBar.resignFirstResponder()
-    commit(searchBar.text ?? "")
-  }
-
-  func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
-    searchBar.resignFirstResponder()
-    if (searchBar.text ?? "").isEmpty {
-      TiebaNavigator.shared.goBack()
-      return
-    }
-    searchBar.text = ""
+  func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+    submitQuery()
+    return false
   }
 }
