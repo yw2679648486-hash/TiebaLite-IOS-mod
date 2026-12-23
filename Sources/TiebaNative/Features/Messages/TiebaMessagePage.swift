@@ -15,6 +15,12 @@ protocol TiebaMessagePage: UIViewController {
   func handleBecameVisible()
   /// 底栏重复点击 / tab 重按：回顶并刷新。
   func refreshFromReselect()
+  /// 首屏数据到手（根屏据此把本段标为已读）。
+  var onFirstPageLoaded: (() -> Void)? { get set }
+  /// 有新的未读：停在顶部附近才补拉，不打断正在往下翻的人。
+  func refreshForUnread()
+  /// 一键清除：行内未读点一并去掉。
+  func markAllRead()
   /// trackedScrollView 解析（根屏把唯一滚动名额交给当前页）。
   func resolvedTrackedScrollView() -> UIScrollView?
   /// 主题切换（跟随系统时实时生效）：页内自绘色需重取重刷。

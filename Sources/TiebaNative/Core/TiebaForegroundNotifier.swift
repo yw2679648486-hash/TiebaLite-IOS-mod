@@ -7,8 +7,7 @@ import os
 ///
 /// 工作体直接复用 TiebaBackgroundSync.performNotificationSync()——与
 /// BGAppRefreshTask 走同一份逻辑、同一份 uid 基线，这里只补「回前台触发一次」
-/// 与「未读角标回填」两层。定时轮询由系统后台任务负责（BGTask），前台不再
-/// 常驻 Timer：didBecomeActive 已经天然覆盖"用户回来看消息"的时机。
+/// 与「前台每 2 分钟补查一次」两层；切到后台后由系统后台任务负责（BGTask）。
 @MainActor
 final class TiebaForegroundNotifier {
   static let shared = TiebaForegroundNotifier()
@@ -20,6 +19,8 @@ final class TiebaForegroundNotifier {
   private var lastPollAt: TimeInterval = -.infinity
   /// 上次轮询所属 uid：登出后 TiebaSession 已清空快照，只有这里还知道该清谁的基线。
   private var lastKnownUid = ""
+  private static let interval: TimeInterval = 120
+  private var nextPoll: Task<Void, Never>?
   private var sessionObserver: NSObjectProtocol?
 
   private init() {}
@@ -32,6 +33,9 @@ final class TiebaForegroundNotifier {
     ) { [weak self] _ in
       MainActor.assumeIsolated { self?.syncBackgroundRegistration() }
     }
+    // 先显示上次的未读数，不等网络。
+    TiebaUnreadStore.showTabBadge(
+      TiebaUnreadStore.ledger(uid: TiebaBackgroundSnapshot.shared.uid).unread.total)
     if UIApplication.shared.applicationState == .active {
       poll()
     }
@@ -57,11 +61,12 @@ final class TiebaForegroundNotifier {
       Task { await TiebaNotificationCenter.shared.setBadge(0) }
       return
     }
+    // 角标不依赖通知权限，登录后直接查。
+    poll()
     Task {
       let status = await TiebaNotificationCenter.shared.permissionStatus()
       guard Self.allowsDelivery(status) else { return }
       try? TiebaBackgroundSync.shared.registerNotificationPoll(minutes: Self.preferredBackgroundMinutes)
-      self.poll()
     }
   }
 
@@ -83,7 +88,10 @@ final class TiebaForegroundNotifier {
     let uid = TiebaBackgroundSnapshot.shared.uid
     if !uid.isEmpty { lastKnownUid = uid }
     Task { @MainActor in
-      defer { self.polling = false }
+      defer {
+        self.polling = false
+        self.scheduleNextPoll()
+      }
       do {
         try await TiebaBackgroundSync.shared.performNotificationSync()
       } catch {
@@ -91,21 +99,16 @@ final class TiebaForegroundNotifier {
         return
       }
       self.lastPollAt = ProcessInfo.processInfo.systemUptime
-      self.refreshTabBadge()
     }
   }
 
-  /// 未读数 → 消息 tab 角标（旧实现由 notificationStore 订阅下发；原生侧
-  /// 消息页自己的 markSeen 也写同一处）。
-  private func refreshTabBadge() {
-    let uid = TiebaBackgroundSnapshot.shared.uid
-    guard !uid.isEmpty,
-      let counts = TiebaBackgroundSync.shared.getNotificationCounts(uid: uid)
-    else { return }
-    let total = counts["total"] as? Int ?? 0
-    TiebaAppHooks.setTabBadge(
-      index: TiebaTabIndex.notifications,
-      text: total > 99 ? "99+" : (total > 0 ? String(total) : "")
-    )
+  /// 停留在前台时继续补查；退到后台后 poll() 自己会跳过，回前台再接上。
+  private func scheduleNextPoll() {
+    nextPoll?.cancel()
+    guard TiebaSession.isLoggedIn else { return }
+    nextPoll = Task { @MainActor [weak self] in
+      do { try await Task.sleep(for: .seconds(Self.interval)) } catch { return }
+      self?.poll()
+    }
   }
 }

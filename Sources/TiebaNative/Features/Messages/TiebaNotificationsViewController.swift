@@ -29,7 +29,7 @@ final class TiebaNotificationsViewController: UIViewController, TiebaTabReselect
   /// viewDidLoad 之前到达的深链目标段（宿主先切 tab 再投初始分段）。
   var pendingIndex: Int?
   /// 在途闸门：viewWillAppear 与 tabReselected 都会触发聚焦刷新，两个 counts() 同时在途时
-  /// 先发后到的旧响应会把较新的 markSeen 基线**覆盖回去**（消息 API 自己注释过这个后果），
+  /// 先发后到的旧响应会把较新的计数**覆盖回去**（消息 API 自己注释过这个后果），
   /// 表现为已读增量又被提醒一次、角标回跳（R15-3）。存储属性必须留在类体（extension 不能存）。
   var countsInFlight = false
 
@@ -49,20 +49,28 @@ final class TiebaNotificationsViewController: UIViewController, TiebaTabReselect
   // iOS 27 大标题：消息是 tab 根屏，进屏展开「消息」大标题、上滑收成小标题；
   // 列表容器已改为全屏出血（见 viewDidLoad），首行跟着大标题一起被系统收走。
   var screenPrefersLargeTitle: Bool { true }
-  /// 右栏：私信入口（F-G 只读查看；缺 WS 传输层时页内给边界态，不提供发送）。
+  /// 右栏：私信入口（F-G 只读查看；缺 WS 传输层时页内给边界态，不提供发送）+ 一键清除未读。
   var screenRightBarItems: [UIBarButtonItem]? {
-    guard TiebaUserAPI.isLoggedIn else { return nil }
-    return [
-      UIBarButtonItem(
-        image: UIImage(systemName: "envelope"),
-        primaryAction: UIAction { [weak self] _ in
-          guard let self else { return }
-          TiebaSceneHaptics.fire("press")
-          TiebaPrivateMessageViewController.open(from: self)
-        }
-      )
-    ]
+    TiebaUserAPI.isLoggedIn ? rightItems : nil
   }
+  /// 同一份实例反复用，避免宿主每次同步都重建按钮。
+  private lazy var rightItems: [UIBarButtonItem] = {
+    let messages = UIBarButtonItem(
+      image: UIImage(systemName: "envelope"),
+      primaryAction: UIAction { [weak self] _ in
+        guard let self else { return }
+        TiebaSceneHaptics.fire("press")
+        TiebaPrivateMessageViewController.open(from: self)
+      }
+    )
+    messages.accessibilityLabel = "私信"
+    let clear = UIBarButtonItem(
+      image: UIImage(systemName: "checkmark.circle"),
+      primaryAction: UIAction { [weak self] _ in self?.clearUnread() }
+    )
+    clear.accessibilityLabel = "清除全部未读"
+    return [messages, clear]
+  }()
 
   override func viewDidLoad() {
     super.viewDidLoad()
@@ -75,6 +83,9 @@ final class TiebaNotificationsViewController: UIViewController, TiebaTabReselect
       } else {
         self?.reloadCurrent()
       }
+    }
+    for page in pages {
+      page.onFirstPageLoaded = { [weak self, weak page] in self?.pageDidLoad(page) }
     }
     pager.dataSource = self
     pager.delegate = self
@@ -231,6 +242,7 @@ extension TiebaNotificationsViewController: UIPageViewControllerDelegate {
       TiebaSceneHaptics.fire("toggle")
       page.loadIfNeeded()
       page.handleBecameVisible()
+      refreshUnreadPage()
     }
     // completed = false（没拖过半、松手弹回）时连续位置停在半路，这一句负责滑回原位。
     selectSegment(activeIndex, animated: true)

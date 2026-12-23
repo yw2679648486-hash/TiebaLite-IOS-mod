@@ -54,5 +54,6 @@ extension TiebaNotificationsViewController {
     }
     next.loadIfNeeded()
     next.handleBecameVisible()
+    refreshUnreadPage()
   }
 }

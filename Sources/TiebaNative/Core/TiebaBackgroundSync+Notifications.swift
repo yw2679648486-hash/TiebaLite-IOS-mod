@@ -5,21 +5,13 @@ extension TiebaBackgroundSync {
   func performNotificationSync() async throws {
     let snapshot = TiebaBackgroundSnapshot.shared
     guard !snapshot.bduss.isEmpty else { return }
-    let response = try await TiebaNativeClient.shared.postForm(
-      urlString: "https://c.tieba.baidu.com/c/s/msg",
-      fields: ["bookmark": "1"],
-      includeCommon: true,
-      includeSign: true,
-      requestId: "background-msg-\(UUID().uuidString)",
-      timeout: 15
-    )
-    let data = response["data"] as? [String: Any] ?? response
-    let reply = int(data["reply"])
-    let at = int(data["at"])
-    let agree = int(data["agree"])
-    let total = reply + at + agree
+    // 与消息页共用同一份解析：此前这里读错了字段名，计数永远是 0，红点要点进消息页才出现。
+    let uid = snapshot.uid
+    let counts = try await TiebaMessageAPI.counts()
+    guard uid == snapshot.uid else { return }
+    let (reply, at, agree, total) = (counts.reply, counts.at, counts.agree, counts.total)
 
-    let previous = loadLastCounts(uid: snapshot.uid)
+    let previous = loadLastCounts(uid: uid)
     if let previous {
       let newReply = reply - previous.reply
       let newAt = at - previous.at
@@ -51,24 +43,12 @@ extension TiebaBackgroundSync {
         }
       }
     }
-    saveLastCounts(uid: snapshot.uid, reply: reply, at: at, agree: agree, total: total)
-    // 角标走统一出口（applicationIconBadgeNumber 自 iOS 17 起废弃）；角标失败
-    // 不影响未读计数本身。
-    await TiebaNotificationCenter.shared.setBadge(total)
+    TiebaUnreadStore.publish(uid: uid)
   }
 
-  func setNotificationCounts(uid: String, reply: Int, at: Int, agree: Int, total: Int) {
-    saveLastCounts(uid: uid, reply: reply, at: at, agree: agree, total: total)
-  }
-
-  func getNotificationCounts(uid: String) -> [String: Any]? {
-    guard let counts = loadLastCounts(uid: uid) else { return nil }
-    return [
-      "reply": counts.reply,
-      "at": counts.at,
-      "agree": counts.agree,
-      "total": counts.total
-    ]
+  func setNotificationCounts(uid: String, _ counts: TiebaNotificationCounts) {
+    saveLastCounts(
+      uid: uid, reply: counts.reply, at: counts.at, agree: counts.agree, total: counts.total)
   }
 
   func clearNotificationCounts(uid: String) {

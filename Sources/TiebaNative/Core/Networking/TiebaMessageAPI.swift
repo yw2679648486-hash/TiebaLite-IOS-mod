@@ -3,19 +3,6 @@
 // 行字典 = TiebaSimpleRows 的 message 变体（键名与旧 MessageRow 同源）。
 import Foundation
 import UIKit
-import UserNotifications
-import os
-
-private let messageLog = Logger(subsystem: "com.tiebalite.app", category: "message")
-
-struct TiebaNotificationCounts {
-  var reply = 0
-  var at = 0
-  var agree = 0
-  var total: Int { reply + at + agree }
-
-  static let zero = TiebaNotificationCounts()
-}
 
 enum TiebaMessageTab: String, CaseIterable {
   case reply
@@ -73,7 +60,9 @@ struct TiebaMessageItem {
 enum TiebaMessageAPI {
   /// 未读计数：POST /c/s/msg（bookmark=1）。计数在顶层 message 对象
   /// （replyme/atme/agreeme），兼容 data 包装与平铺三种形状。
+  /// 返回值已扣除本机看过或清除的部分。
   static func counts() async throws -> TiebaNotificationCounts {
+    let uid = TiebaBackgroundSnapshot.shared.uid
     let response = try await TiebaNativeClient.shared.postForm(
       urlString: "https://c.tieba.baidu.com/c/s/msg",
       fields: ["bookmark": "1"],
@@ -85,6 +74,10 @@ enum TiebaMessageAPI {
     let raw = (response["message"] as? [String: Any])
       ?? (response["data"] as? [String: Any])
       ?? response
+    // 没有任何计数字段就是异常响应，不能当成「全部已读」。
+    guard ["replyme", "reply", "atme", "at", "agreeme", "agree"].contains(where: { raw[$0] != nil }) else {
+      throw URLError(.cannotParseResponse)
+    }
     func count(_ key: String, _ alt: String) -> Int {
       max(TiebaJSON.intValue(raw[key] ?? raw[alt]) ?? 0, 0)
     }
@@ -92,7 +85,7 @@ enum TiebaMessageAPI {
     counts.reply = count("replyme", "reply")
     counts.at = count("atme", "at")
     counts.agree = count("agreeme", "agree")
-    return counts
+    return TiebaUnreadStore.update(uid: uid) { $0.record(counts) }
   }
 
   /// 分类列表：pn 从 0 起（hasMore 只反映当前分类）。
@@ -108,44 +101,13 @@ enum TiebaMessageAPI {
     let data = (response["data"] as? [String: Any]) ?? response
     let key = tab == .reply ? "reply_list" : (tab == .at ? "at_list" : "agree_list")
     let list = (data[key] as? [[String: Any]]) ?? (response[key] as? [[String: Any]]) ?? []
-    return (list.map { mapItem($0, tab: tab) }, hasMore(response))
-  }
-
-  /// 页面出现时把当前计数写成通知基线（旧实现的重置基线：避免
-  /// 已读过的增量再次提醒）+ 同步应用角标。
-  static func markSeen(counts: TiebaNotificationCounts) {
-    let uid = TiebaBackgroundSnapshot.shared.uid
-    guard !uid.isEmpty else { return }
-    let payload: [String: Any] = [
-      "reply": counts.reply,
-      "at": counts.at,
-      "agree": counts.agree,
-      "total": counts.total,
-    ]
-    if let data = try? JSONSerialization.data(withJSONObject: payload),
-      let text = String(data: data, encoding: .utf8)
-    {
-      // 写事务挪后台（与 feed 快照同口径）：调用线程是主线程，这里只有 KV 写。
-      let key = "tiebalite_last_notif_counts_\(uid)"
-      Task.detached(priority: .utility) {
-        do {
-          try TiebaKvStore.shared.set(key: key, value: text)
-        } catch {
-          messageLog.error("notification baseline write failed: \(error.localizedDescription, privacy: .public)")
-        }
-      }
+    let clearedAt = TiebaUnreadStore.ledger(uid: TiebaBackgroundSnapshot.shared.uid).clearedAt
+    let items = list.map { raw in
+      var item = mapItem(raw, tab: tab)
+      if item.createTime <= clearedAt { item.isRead = true }
+      return item
     }
-    // 后台轮询的基线也要同写（与前台共用同一份计数快照），否则后台
-    // 任务会用旧基线把刚看过的增量再提醒一次。
-    TiebaBackgroundSync.shared.setNotificationCounts(
-      uid: uid,
-      reply: counts.reply,
-      at: counts.at,
-      agree: counts.agree,
-      total: counts.total
-    )
-    TiebaAppHooks.setTabBadge(index: TiebaTabIndex.notifications, text: counts.total > 99 ? "99+" : (counts.total > 0 ? String(counts.total) : ""))
-    Task { try? await UNUserNotificationCenter.current().setBadgeCount(counts.total) }
+    return (items, hasMore(response))
   }
 
   /// 行字典（TiebaSimpleRows 的 message 变体；字号/色板键与旧 MessageRow 一致）。

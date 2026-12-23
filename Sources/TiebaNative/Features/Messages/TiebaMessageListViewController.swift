@@ -68,7 +68,8 @@ final class TiebaMessageListViewController: UIViewController {
       stateView.topAnchor.constraint(equalTo: view.topAnchor),
       stateView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
-    load()
+    // 分页器会预建相邻页：这里只摆骨架，真正切过来才请求，否则没看过的分段也会被服务端记成已读。
+    showState(.loading)
   }
 
   override func viewDidLayoutSubviews() {
@@ -153,6 +154,22 @@ final class TiebaMessageListViewController: UIViewController {
     }
   }
 
+  var onFirstPageLoaded: (() -> Void)?
+
+  func refreshForUnread() {
+    guard !isLoading, isViewLoaded else { return }
+    if !items.isEmpty, let scroll = resolvedTrackedScrollView(),
+      scroll.contentOffset.y > -scroll.adjustedContentInset.top + 60 { return }
+    reload()
+  }
+
+  func markAllRead() {
+    guard items.contains(where: { !$0.isRead }) else { return }
+    for index in items.indices { items[index].isRead = true }
+    applyFilter()
+    publish(fresh: false)
+  }
+
   func loadIfNeeded() {
     resetAccountIfNeeded()
     if items.isEmpty, !isLoading { load() }
@@ -228,6 +245,7 @@ final class TiebaMessageListViewController: UIViewController {
           showList()
         }
         if isUserRefresh { TiebaSceneHaptics.fire("toggle") }
+        onFirstPageLoaded?()
       } catch {
         guard owner == TiebaBackgroundSnapshot.shared.uid, generation == listGeneration else { return }
         if items.isEmpty {

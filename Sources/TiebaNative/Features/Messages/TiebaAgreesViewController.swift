@@ -54,7 +54,8 @@ final class TiebaAgreesViewController: UIViewController, TiebaMessagePage {
       stateView.topAnchor.constraint(equalTo: view.topAnchor),
       stateView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
     ])
-    load()
+    // 分页器会预建相邻页：这里只摆骨架，真正切过来才请求，否则没看过的分段也会被服务端记成已读。
+    showState(.loading)
   }
 
   override func viewDidLayoutSubviews() {
@@ -69,8 +70,11 @@ final class TiebaAgreesViewController: UIViewController, TiebaMessagePage {
   }
 
   private func applyInsets() {
-    list.contentInsetTop = 6
+    // 根屏容器从屏幕顶开始，必须让出标题栏高度（与回复/提到两页同一口径）。
+    list.contentInsetTop = view.safeAreaInsets.top + 6
     list.contentInsetBottom = view.safeAreaInsets.bottom + 16
+    stateView.skeletonInsets = UIEdgeInsets(
+      top: view.safeAreaInsets.top + 8, left: 16, bottom: 24, right: 16)
   }
 
   func screenThemeDidChange() {
@@ -119,6 +123,18 @@ final class TiebaAgreesViewController: UIViewController, TiebaMessagePage {
       showState(.loading)
     }
   }
+
+  var onFirstPageLoaded: (() -> Void)?
+
+  func refreshForUnread() {
+    guard !isLoading, isViewLoaded else { return }
+    if !items.isEmpty, let scroll = resolvedTrackedScrollView(),
+      scroll.contentOffset.y > -scroll.adjustedContentInset.top + 60 { return }
+    reload()
+  }
+
+  /// 赞的行没有未读点。
+  func markAllRead() {}
 
   func loadIfNeeded() {
     resetAccountIfNeeded()
@@ -194,6 +210,7 @@ final class TiebaAgreesViewController: UIViewController, TiebaMessagePage {
           showList()
         }
         if isUserRefresh { TiebaSceneHaptics.fire("toggle") }
+        onFirstPageLoaded?()
       } catch {
         guard owner == TiebaBackgroundSnapshot.shared.uid, generation == listGeneration else { return }
         if items.isEmpty {

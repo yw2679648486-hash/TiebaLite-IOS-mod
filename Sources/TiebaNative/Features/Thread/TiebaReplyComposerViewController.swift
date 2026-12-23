@@ -152,7 +152,13 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
     }
     composer.modalPresentationStyle = .pageSheet
     if let sheet = composer.sheetPresentationController {
-      sheet.detents = [.medium(), .large()]
+      // 系统会把键盘高度另外加上去：半屏档加键盘等于整屏，所以用按内容算的矮档，仍可上拉展开。
+      sheet.detents = [
+        .custom(identifier: .init("reply")) { [weak composer] context in
+          min(composer?.compactHeight ?? 210, context.maximumDetentValue)
+        },
+        .large(),
+      ]
       sheet.prefersGrabberVisible = true
       sheet.prefersScrollingExpandsWhenScrolledToEdge = false
     }
@@ -247,6 +253,11 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
   }
 
   private var imageStripHeight: NSLayoutConstraint?
+
+  /// 矮档高度 = 标题栏、工具栏和间距 + 约四行正文 + 图片条。
+  private var compactHeight: CGFloat {
+    120 + UIFontMetrics(forTextStyle: .body).scaledValue(for: 92) + (images.isEmpty ? 0 : 72)
+  }
 
   private func configureToolbar() {
     toolbar.axis = .horizontal
@@ -400,6 +411,9 @@ final class TiebaReplyComposerViewController: UIViewController, UITextViewDelega
       imageStack.addArrangedSubview(thumbnail)
     }
     imageStripHeight?.constant = images.isEmpty ? 0 : 72
+    sheetPresentationController?.animateChanges {
+      sheetPresentationController?.invalidateDetents()
+    }
   }
 
   private func makeThumbnail(url: URL, index: Int) -> UIView {

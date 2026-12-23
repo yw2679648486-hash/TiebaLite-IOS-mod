@@ -34,7 +34,8 @@ final class TiebaBackgroundSync: @unchecked Sendable {
   // 键名构造被跨文件 extension 共用（+State/+Notifications/+AutoSign），故放宽
   // 为 internal；前缀键本身仍 private。
   func lastCountsKey(_ uid: String) -> String {
-    return "tiebalite.native.last_counts.\(uid)"
+    // v2：旧键里存的是读错字段得到的 0，沿用会把全部旧未读当成新消息提醒一次。
+    return "tiebalite.native.last_counts.v2.\(uid)"
   }
 
   func autoSignSuccessKey(_ uid: String) -> String {
