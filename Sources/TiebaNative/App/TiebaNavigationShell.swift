@@ -99,6 +99,7 @@ public final class TiebaMainTabBarController: UITabBarController {
     registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _: UITraitCollection) in
       self.configureSidebar()
     }
+    if #available(iOS 26.0, *) { fingerDirection.attach(to: view) }
     // 底栏不发按压手势：底栏项的视图层级不是公开的 UIControl 保证（栏内 hitTest
     // 找不到 UIControl ⇒ 手势永远不发触觉）。底栏触觉由下面的 delegate 回调发。
   }
@@ -159,11 +160,7 @@ public final class TiebaMainTabBarController: UITabBarController {
     //
     // 可用性：滚动收纳（tabBarMinimizeBehavior）是 iOS 26 的能力；17/18 上该开关不生效
     // （底栏常驻）。降级：不写这个属性，底栏一直显示。
-    if #available(iOS 26.0, *) {
-      tabBarMinimizeBehavior = regular
-        ? .automatic
-        : (tabBarMinimizeEnabled ? .onScrollDown : .never)
-    }
+    applyMinimizeBehavior()
     guard regular else { return }
     // 只落一次默认展开。之后 sidebar.isHidden 归用户（系统折叠按钮）与
     // TiebaNavigator 的进二级页收起管——这里再写会把用户的折叠顶回去。
@@ -194,12 +191,37 @@ public final class TiebaMainTabBarController: UITabBarController {
   var tabBarMinimizeEnabled: Bool = true {
     didSet {
       guard oldValue != tabBarMinimizeEnabled else { return }
-      guard traitCollection.horizontalSizeClass != .regular else { return }
-      // 降级：滚动收纳是 iOS 26 的能力，17/18 上不写这个属性（底栏常驻）。
-      guard #available(iOS 26.0, *) else { return }
-      // 方向同 configureSidebar：手指上滑收纳、下滑恢复（见那里的注释）。
-      tabBarMinimizeBehavior = tabBarMinimizeEnabled ? .onScrollDown : .never
+      applyMinimizeBehavior()
     }
+  }
+
+  /// fork：手指往下滑时强制展开底栏。系统的 .onScrollDown 按文档应在往回翻时展开，
+  /// 真机上收起后却不展开（用户反馈）。没有公开的「展开」方法，改用 .never 让它展开，
+  /// 手指再往上滑时换回 .onScrollDown，收起仍由系统负责。
+  private var holdsTabBarExpanded = false {
+    didSet {
+      if oldValue != holdsTabBarExpanded { applyMinimizeBehavior() }
+    }
+  }
+
+  private lazy var fingerDirection = TiebaFingerDirectionObserver { [weak self] movingDown in
+    self?.holdsTabBarExpanded = movingDown
+  }
+
+  /// 收纳方式的唯一写入点。17/18 没有滚动收纳，底栏常驻。
+  private func applyMinimizeBehavior() {
+    guard #available(iOS 26.0, *) else { return }
+    let regular = traitCollection.userInterfaceIdiom == .pad
+      && traitCollection.horizontalSizeClass == .regular
+    let wanted: UITabBarController.MinimizeBehavior
+    if regular {
+      wanted = .automatic
+    } else if tabBarMinimizeEnabled, !holdsTabBarExpanded {
+      wanted = .onScrollDown
+    } else {
+      wanted = .never
+    }
+    if tabBarMinimizeBehavior != wanted { tabBarMinimizeBehavior = wanted }
   }
 }
 

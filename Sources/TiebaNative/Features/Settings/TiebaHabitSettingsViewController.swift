@@ -125,7 +125,7 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
   private static let preferenceKeys = [
     "homePageShowHistoryForum", "forumListSingle", "startTab", "incognitoMode",
     "useBuiltInBrowser",
-    "navBarDoubleTapToTop", "tabBarMinimizeEnabled", "defaultSortType", "defaultPostSort", "followedFeedOrder", "powerMode",
+    "navBarDoubleTapToTop", "tabBarMinimizeEnabled", "exploreTopBarAutoHide", "defaultSortType", "defaultPostSort", "followedFeedOrder", "powerMode",
     "hideMedia",
     "imageGridLayout",
     "showBothUsername", "showShortcutInThread", "threadShowForumName", "forumFabFunction",
@@ -172,6 +172,7 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
     setFlag("useBuiltInBrowser", default: true)
     setFlag("navBarDoubleTapToTop", default: true)
     setFlag("tabBarMinimizeEnabled", default: true)
+    setFlag("exploreTopBarAutoHide", default: true)
     setFlag("hideMedia", default: false)
     setFlag("imageGridLayout", default: false)
     setFlag("showBothUsername", default: false)
@@ -355,6 +356,9 @@ final class TiebaHabitSettingsDetailViewController: TiebaFormPageController {
           toggle(
             "tabBarMinimizeEnabled", "底栏滚动收纳", "menubar.rectangle", default: true,
             subtitle: "上滑收起底部栏、下滑恢复；关闭后底栏常驻"),
+          toggle(
+            "exploreTopBarAutoHide", "顶栏滚动收起", "menubar.arrow.up.rectangle", default: true,
+            subtitle: "动态页上滑时收起顶部分栏、下滑恢复；关闭后顶栏常驻"),
         ]
       ),
       TiebaFormSection(

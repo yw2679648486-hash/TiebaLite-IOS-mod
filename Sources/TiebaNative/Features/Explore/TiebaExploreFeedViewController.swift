@@ -115,8 +115,9 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
     list.onScroll = { [weak self] scrollView in
       guard let self else { return }
       self.observedListScrollView = scrollView
-      self.chromeScrollOffsetY = scrollView.contentOffset.y
-      self.onChromeScrollChange?(scrollView.contentOffset.y)
+      let offsetY = scrollView.offsetYIgnoringBottomBounce
+      self.chromeScrollOffsetY = offsetY
+      self.onChromeScrollChange?(offsetY)
     }
     list.contentOffsetWillCommit = { scrollView, target in
       // 只在落点已经贴顶时做一次轻吸附；不抢惯性，也不改分页触发。

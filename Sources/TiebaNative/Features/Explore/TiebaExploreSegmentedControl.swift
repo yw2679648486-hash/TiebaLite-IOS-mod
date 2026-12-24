@@ -250,15 +250,31 @@ final class TiebaExploreSegmentedControl: UIControl, UIGestureRecognizerDelegate
     moveIndicator(to: index, animated: false)
   }
 
-  /// 纵向滚动时的轻收纳态：柔和缩小 5% 并轻收 2pt，保持可点击、不生硬消失。
+  /// fork：收纳时整条向上滑出屏幕（设置「顶栏滚动收起」）；false = 只轻微缩小。
+  var hidesWhenCompact = false {
+    didSet {
+      // 收着的时候改了设置：先复原，下次滑动按新方式收。
+      if oldValue != hidesWhenCompact { setChromeCompact(false, animated: false) }
+    }
+  }
+
+  /// 纵向滚动时的收纳态：滑出屏幕，或柔和缩小 5% 并轻收 2pt（见 hidesWhenCompact）。
   func setChromeCompact(_ compact: Bool, animated: Bool) {
     guard compact != isChromeCompact else { return }
     isChromeCompact = compact
+    // 旁白开着时不滑出屏幕，否则读屏用户找不到分栏。
+    let slidesOut = hidesWhenCompact && !UIAccessibility.isVoiceOverRunning
     let apply = {
-      self.transform = compact
-        ? CGAffineTransform(translationX: 0, y: -2).scaledBy(x: 0.95, y: 0.95)
-        : .identity
-      self.alpha = compact ? 0.92 : 1.0
+      if !compact {
+        self.transform = .identity
+        self.alpha = 1
+      } else if slidesOut {
+        self.transform = CGAffineTransform(translationX: 0, y: -(self.center.y + self.bounds.height))
+        self.alpha = 0
+      } else {
+        self.transform = CGAffineTransform(translationX: 0, y: -2).scaledBy(x: 0.95, y: 0.95)
+        self.alpha = 0.92
+      }
     }
     guard animated, !TiebaReduceMotion.isEnabled else {
       apply()

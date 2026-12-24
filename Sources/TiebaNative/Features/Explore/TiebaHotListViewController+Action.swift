@@ -159,8 +159,9 @@ extension TiebaHotListViewController {
 extension TiebaHotListViewController: UICollectionViewDataSource, UICollectionViewDelegate {
   /// 只更新两个标量并把值交给父页；不扫可见 cell、不碰布局。
   func scrollViewDidScroll(_ scrollView: UIScrollView) {
-    chromeScrollOffsetY = scrollView.contentOffset.y
-    onChromeScrollChange?(scrollView.contentOffset.y)
+    let offsetY = scrollView.offsetYIgnoringBottomBounce
+    chromeScrollOffsetY = offsetY
+    onChromeScrollChange?(offsetY)
   }
 
   /// 落点已贴顶时做 30pt 内的轻吸附；不改变分页/刷新事件。

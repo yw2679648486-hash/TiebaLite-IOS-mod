@@ -232,10 +232,7 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
     // 递归找 _UIBottomTabBarGroupView 强藏（2026-10 审查 P0）。
     // 方向语义（.onScrollDown = 手指上滑收起）见 TiebaMainTabBarController.configureSidebar；
     // iPad 侧边栏形态由壳层自己写 .automatic / 系统托管，这里不覆盖。
-    if #available(iOS 26.0, *), tab.traitCollection.userInterfaceIdiom != .pad {
-      tab.tabBarMinimizeBehavior =
-        TiebaPreferences.bool("tabBarMinimizeEnabled", default: true) ? .onScrollDown : .never
-    }
+    tab.tabBarMinimizeEnabled = TiebaPreferences.bool("tabBarMinimizeEnabled", default: true)
 
     let shell = TiebaRootNavigationController(rootViewController: tab)
     shell.delegate = self

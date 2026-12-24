@@ -14,7 +14,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>TiebaLiteModVersion</key>
-	<string>3.8</string>
+	<string>3.9</string>
 	<key>CFBundleDisplayName</key>
 	<string>TiebaLite</string>
 	<key>CFBundleExecutable</key>

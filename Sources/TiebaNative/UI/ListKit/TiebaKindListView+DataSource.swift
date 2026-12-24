@@ -68,6 +68,14 @@ extension TiebaKindListContentView {
       }
       if rows.count <= Self.maxPreciseInvalidationRows { preciseChangedRows = rows }
     }
+    // fork：变更行的新高度必须在快照落地**之前**写进缓存。新 cell 一建好就按新内容画，
+    // 缓存还是旧高度的话，它会先盖住下一行。锚点同样要在变更前取。
+    let preciseAnchor = preciseChangedRows.isEmpty ? nil : scrollAnchorSnapshot()
+    if !preciseChangedRows.isEmpty,
+      !remeasureRowsForPreciseInvalidation(at: preciseChangedRows)
+    {
+      preciseChangedRows = []
+    }
     if !canReuseFrameHeightPrefix, preciseChangedRows.isEmpty {
       frameHeightCache = nil
     }
@@ -84,13 +92,10 @@ extension TiebaKindListContentView {
       }
       if preciseChangedRows.isEmpty {
         refreshGeometry()
-      } else if remeasureRowsForPreciseInvalidation(at: preciseChangedRows) {
-        geometryInvalidations.invalidateAndRebuild(itemsAt: preciseChangedRows)
       } else {
-        // 精确路径的前提（同页/同宽/同行数的帧高缓存）不成立：退回整表强失效；
-        // 缓存已不可信，清掉让它按新内容重测。
-        frameHeightCache = nil
-        refreshGeometry()
+        // 高度已测好，重排只是累加行高：立即执行，滚动中也不顺延，
+        // 否则「展开后马上滑动」时两行会一直叠到停稳为止。
+        performGeometryInvalidation(rebuild: true, savedAnchor: preciseAnchor)
       }
       flushPendingReveal()
       // 本次发布已按当前宽度产出内容：记下这一版宽度，避免紧随其后的布局趟再重配一次。

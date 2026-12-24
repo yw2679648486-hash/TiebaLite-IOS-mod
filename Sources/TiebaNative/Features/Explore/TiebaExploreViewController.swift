@@ -9,7 +9,7 @@
 //    实时联动并带液滴拉伸微动效；点击分段以 iOS 26 Fluid 弹簧丝滑滑页。
 // 3. 懒挂载子页 + 常驻保活：冷启动只挂载首屏「推荐」，横向拖动靠近或点击时才挂载
 //    对应子页，兼顾极低内存占用与切换零白屏；各分段独立保留滚动位与数据。
-// 4. 纵向滚动智能轻收纳：向下浏览时胶囊轻柔缩至 95% 让出视野，回滚或贴顶即刻复原。
+// 4. 纵向滚动收纳：向下浏览时胶囊滑出屏幕（设置可关，关闭后只缩至 95%），回滚或贴顶即刻复原。
 import UIKit
 
 final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, TiebaNativeScreen {
@@ -90,6 +90,11 @@ final class TiebaExploreViewController: UIViewController, TiebaTabReselectable, 
     layoutTopChrome()
     layoutPagerIfNeeded()
     updateChildInsets()
+  }
+
+  override func viewWillAppear(_ animated: Bool) {
+    super.viewWillAppear(animated)
+    segmented.hidesWhenCompact = TiebaPreferenceSnapshot.bool("exploreTopBarAutoHide", default: true)
   }
 
   override func viewDidAppear(_ animated: Bool) {
@@ -407,5 +412,14 @@ extension TiebaExploreViewController: UIScrollViewDelegate {
       resetVerticalScrollTracker(for: settled)
       notifyBecameVisible(at: settled, previous: previous)
     }
+  }
+}
+
+extension UIScrollView {
+  /// 纵向位置，底部回弹的那一段不算：否则滑到底松手回弹会被当成「往回翻」，顶栏跟着冒出来。
+  var offsetYIgnoringBottomBounce: CGFloat {
+    let inset = adjustedContentInset
+    let bottom = max(contentSize.height + inset.bottom - bounds.height, -inset.top)
+    return min(contentOffset.y, bottom)
   }
 }

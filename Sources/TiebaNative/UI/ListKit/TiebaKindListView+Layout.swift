@@ -48,18 +48,12 @@ extension TiebaKindListContentView: UICollectionViewDelegate {
     performGeometryInvalidation(rebuild: rebuild)
   }
 
-  /// 行级精准失效：只重测点名的行，其余行沿用帧高缓存里的旧高度；布局侧
-  /// （TiebaRowListLayout）按点名集合做局部重建 —— 点名行变高时只把**其后**的行 y 顺移。
-  ///
-  /// 精确路径要求「其余行高度逐位未变 + 行数/行宽/页头不变」，任一不满足都退化为整表
-  /// 强失效：宁可多算一遍，也不能让某一行顶着旧 y 错位。
+  /// 行级失效：只重测点名的行，其余行沿用帧高缓存里的高度，然后整表重排 y。
   func applyGeometryInvalidation(items: [IndexPath], rebuild: Bool) {
     geometryInvalidationCount += 1
     // 与整表路径同口径：几何变了，触底闸门要按新内容尺寸重算。
     reachEndGateDirty = true
-    guard let layout = collectionView.collectionViewLayout as? TiebaRowListLayout,
-          currentPage != nil
-    else {
+    guard currentPage != nil else {
       performGeometryInvalidation(rebuild: true)
       return
     }
@@ -73,17 +67,9 @@ extension TiebaKindListContentView: UICollectionViewDelegate {
       performGeometryInvalidation(rebuild: true)
       return
     }
-    // 锚点：被点名行若在视口上方且变高，整屏内容会位移，重建后要补回 contentOffset。
-    let anchor = scrollAnchorSnapshot()
-    let context = UICollectionViewLayoutInvalidationContext()
-    context.invalidateItems(at: validItems)
-    layout.invalidateLayout(with: context)
-    // UIKit 的布局是下一趟才 prepare；先手动 prepare 一趟，锚点补偿才能读到点名行变高
-    // 后的新 y（否则读到的是旧属性，delta 恒 0，补偿形同虚设）。
-    layout.prepare()
-    if let anchor {
-      restoreScrollAnchor(anchor)
-    }
+    // fork：不再用「只点名这几行」的失效上下文。UIKit 只会刷新被点名行的属性，它后面的行
+    // 仍停在旧 y，这一行一变高就盖住下一行。这里整表失效；重建只是累加行高，不重新排版。
+    performGeometryInvalidation(rebuild: true)
   }
 
   /// 把点名行的**新高度**写回帧高缓存并置权威。返回 false = 精确路径不成立（没有可对照
@@ -126,14 +112,17 @@ extension TiebaKindListContentView: UICollectionViewDelegate {
   }
 
   /// 真正执行几何失效（整表；强失效是弱失效的超集）。
-  private func performGeometryInvalidation(rebuild: Bool) {
+  /// - Parameter savedAnchor: 数据变更前就取好的锚点；不传则在重建前现取。
+  func performGeometryInvalidation(
+    rebuild: Bool, savedAnchor: (index: Int, minY: CGFloat)? = nil
+  ) {
     reachEndGateDirty = true
     // 04-07：重建会重算**全部** frame。如果视口上方那几行（补测窗口是「可见 ±4」）的高度
     // 被修正，`contentOffset` 不变就意味着可见内容整体上下位移 —— 用户看到的是「自己跳了一下」。
     //
     // 修法：重建前后各取一次「首个可见行的 minY」，把差值补进 contentOffset。
     // 锚点行消失（被移除/换页）时退回「首个可见行」策略 —— 取不到就不动，宁可不动也不要乱动。
-    let anchor = rebuild ? scrollAnchorSnapshot() : nil
+    let anchor = rebuild ? (savedAnchor ?? scrollAnchorSnapshot()) : nil
     if rebuild, let layout = collectionView.collectionViewLayout as? TiebaRowListLayout {
       layout.invalidateAndRebuild()
     } else {
@@ -152,7 +141,7 @@ extension TiebaKindListContentView: UICollectionViewDelegate {
   /// 为什么按下标而不是内容身份：`TiebaRowListLayout` 本身就是按下标算 frame 的，
   /// 补偿量必须与**布局自己**的口径一致；跨页换键时 `pageKey` 已经变了，调用方本来
   /// 也不该走到锚定分支（见 `setPage` 的整页 reload 路径）。
-  private func scrollAnchorSnapshot() -> (index: Int, minY: CGFloat)? {
+  func scrollAnchorSnapshot() -> (index: Int, minY: CGFloat)? {
     guard collectionView.window != nil else { return nil }
     let visible = collectionView.indexPathsForVisibleItems
     guard let first = visible.min(by: { $0.item < $1.item }) else { return nil }
@@ -576,6 +565,17 @@ extension TiebaKindListContentView: UICollectionViewDelegate {
     onScroll?(scrollView)
   }
 
+  /// 兜底：停稳后若有在屏行没落在布局给的位置上（相邻帖子会叠在一起），整表重排一次。
+  private var hasMisplacedVisibleCell: Bool {
+    collectionView.indexPathsForVisibleItems.contains { indexPath in
+      guard let cell = collectionView.cellForItem(at: indexPath),
+            let attributes = collectionView.collectionViewLayout.layoutAttributesForItem(at: indexPath)
+      else { return false }
+      return abs(cell.center.y - attributes.center.y) > 1
+        || abs(cell.bounds.height - attributes.bounds.height) > 1
+    }
+  }
+
   private func scheduleScrollSettleWork() {
     guard scrollSettleWorkScheduled == false else { return }
     scrollSettleWorkScheduled = true
@@ -593,7 +593,7 @@ extension TiebaKindListContentView: UICollectionViewDelegate {
           self.geometryInvalidations.invalidate()
         }
       }
-      if self.needsPostScrollVisibleRemeasure {
+      if self.needsPostScrollVisibleRemeasure || self.hasMisplacedVisibleCell {
         self.needsPostScrollVisibleRemeasure = false
         self.geometryInvalidations.invalidateAndRebuild()
       }
