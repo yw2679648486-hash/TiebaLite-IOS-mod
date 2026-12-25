@@ -83,13 +83,13 @@ extension TiebaPostRowView {
       let point = touch.location(in: self)
       for (index, frame) in model.plan.subPostTextFrames.enumerated()
         where frame.contains(point) && model.post.subPosts.indices.contains(index) {
-        let child = model.post.subPosts[index]
-        onEvent?(.reply(postId: model.post.id, childId: child.id))
+        TiebaSceneHaptics.fire("press")
+        onEvent?(.subPosts(focusId: model.post.subPosts[index].id))
         return
       }
     }
     TiebaSceneHaptics.fire("press")
-    onEvent?(.subPosts)
+    onEvent?(.subPosts())
   }
 
   /// 父楼「展开全文」：不改行内文本，交给 Subposts 页用 expandedContext() 重建父楼。

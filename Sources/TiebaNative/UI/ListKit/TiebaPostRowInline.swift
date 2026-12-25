@@ -23,12 +23,13 @@ enum TiebaPostRowEvent: Sendable {
   case share
   case copyLink
   case delete
-  case subPosts
+  /// 打开评论详情；focusId = 点中的那条楼中楼（nil = 点的是「查看全部」）。
+  case subPosts(focusId: String? = nil)
   case image(index: Int, rect: CGRect)
   case link(String)
   case user(String)
-  /// 回复这一楼 / 这条楼中楼（fork 新增，长按空白处菜单）。
-  case reply(postId: String, childId: String? = nil)
+  /// 回复这一楼（评论详情里 = 回复这条楼中楼；fork 新增）。
+  case reply(postId: String)
 }
 
 // MARK: - 统一的按压 / 弹簧反馈

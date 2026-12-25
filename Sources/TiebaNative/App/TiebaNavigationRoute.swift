@@ -243,7 +243,8 @@ public enum TiebaRouteTable {
         floor: floor,
         threadAuthorId: threadAuthorId,
         forumName: forumName,
-        threadTitle: threadTitle
+        threadTitle: threadTitle,
+        focusId: params["focusId"]
       )
     case "thread/[id]/more":
       return .threadMore(

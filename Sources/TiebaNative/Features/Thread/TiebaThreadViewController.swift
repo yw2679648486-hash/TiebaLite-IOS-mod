@@ -357,8 +357,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     case .delete:
       // 本 App 只读，不提供删除写的入口；旧事件保留兼容但无动作。
       break
-    case .subPosts:
-      openSubPosts(post)
+    case .subPosts(let focusId):
+      openSubPosts(post, focusId: focusId)
     case .image(let mediaIndex, let rect):
       openImageBrowser(post: post, index: mediaIndex, rect: rect)
     case .link(let url):
@@ -374,37 +374,28 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       sort = next
       TiebaSceneHaptics.fire("toggle")
       reloadReplies()
-    case .reply(let rowId, let childId):
+    case .reply(let rowId):
       guard post.id == rowId else { return }
-      if let childId {
-        guard let child = post.subPosts.first(where: { $0.id == childId }) else {
-          openSubPosts(post)
-          return
-        }
-        presentReplyComposer(replyTo: post, child: child)
-      } else {
-        presentReplyComposer(replyTo: post)
-      }
+      presentReplyComposer(replyTo: post)
     }
   }
 
   // MARK: - 回复（fork 新增）
 
   /// post = nil 或主贴 ⇒ 回复主题帖；其它楼 ⇒ 回复该楼（服务端记为该楼的楼中楼）。
-  func presentReplyComposer(replyTo post: TiebaThreadPost?, child: TiebaThreadSubPost? = nil) {
+  /// 回复某条楼中楼在评论详情页里做（TiebaSubpostsViewController）。
+  func presentReplyComposer(replyTo post: TiebaThreadPost?) {
     guard requireLogin() else { return }
     guard let thread else {
       TiebaStatusPill.shared.show(message: "帖子还没加载完，请稍候", style: .info)
       return
     }
     var floorPost: TiebaThreadPost?
-    if let post, post.id.isEmpty == false, (child != nil || post.id != mainPost?.id) {
+    if let post, post.id.isEmpty == false, post.id != mainPost?.id {
       floorPost = post
     }
     let title: String
-    if let child {
-      title = "回复 \(child.displayName)"
-    } else if let floorPost {
+    if let floorPost {
       let floorText = floorPost.floor > 0 ? "\(floorPost.floor)楼 " : ""
       title = "回复 \(floorText)\(floorPost.displayName)"
     } else {
@@ -416,10 +407,10 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       threadId: threadId,
       postId: floorPost?.id,
       parentFloor: floorPost?.floor,
-      subPostId: child?.id,
-      replyUserId: child?.authorId ?? floorPost?.authorId,
-      replyUserName: child?.displayName,
-      replyUserPortrait: child?.authorPortrait,
+      subPostId: nil,
+      replyUserId: floorPost?.authorId,
+      replyUserName: nil,
+      replyUserPortrait: nil,
       title: title
     )
     TiebaSceneHaptics.fire("sheet-present")

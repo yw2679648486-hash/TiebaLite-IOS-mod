@@ -54,6 +54,10 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   /// 等下一次 viewDidAppear 再落地。刷新会重建行视图与富文本配色，叠在转场帧上就是
   /// 用户看到的「退出楼中楼时闪一下」；转场期间只允许等动画结束后补。
   private var pendingThemeRepublish = false
+  /// 从帖子页点某条楼中楼进来：首包落地后要定位到的那条。找到或确认没有后清空。
+  private var focusId: String?
+  /// 目标不在首页时最多再往后翻几页去找。
+  private var focusPagesLeft = 8
 
   /// 父楼块固定 chrome：上留白（topInset，默认 0）+ 32pt 计数条 + 1 物理像素分界线。
   /// 数值全部走设计令牌（Space/字阶），空态栅格也收进这里，避免散落魔法数。
@@ -95,7 +99,8 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     floor: Int?,
     threadAuthorId: String,
     forumName: String,
-    threadTitle: String
+    threadTitle: String,
+    focusId: String? = nil
   ) {
     self.threadId = threadId
     self.postId = postId
@@ -104,6 +109,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     self.threadAuthorId = threadAuthorId
     self.forumName = forumName
     self.threadTitle = threadTitle
+    self.focusId = focusId
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -733,7 +739,48 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       }
       self.view.setNeedsLayout()
       self.revealConfirmedReply()
+      self.revealFocusedReply()
       self.refreshMediaVisibility()
+    }
+  }
+
+  /// 定位到从帖子页点进来的那条回复：居中并闪一下底色；不在已加载的页里就继续往后翻。
+  private func revealFocusedReply() {
+    guard let id = focusId else { return }
+    guard rowPosts.contains(where: { $0.id == id }) else {
+      if hasMore, focusPagesLeft > 0 {
+        focusPagesLeft -= 1
+        loadMore()
+      } else {
+        focusId = nil
+        pill.showResult(success: false, text: "没找到这条回复，可能已被删除或屏蔽")
+      }
+      return
+    }
+    focusId = nil
+    // 行刚交给列表，等这一轮布局落定再滚；下标在滚动当刻重取。
+    DispatchQueue.main.async { [weak self] in
+      guard let self, let index = self.rowPosts.firstIndex(where: { $0.id == id }) else { return }
+      let collection = self.list.collectionView
+      guard collection.numberOfSections > 0, index < collection.numberOfItems(inSection: 0) else { return }
+      let path = IndexPath(item: index, section: 0)
+      collection.layoutIfNeeded()
+      collection.scrollToItem(at: path, at: .centeredVertically, animated: false)
+      collection.layoutIfNeeded()
+      if let cell = collection.cellForItem(at: path) { self.flash(cell) }
+    }
+  }
+
+  private func flash(_ cell: UICollectionViewCell) {
+    let highlight = UIView(frame: cell.contentView.bounds)
+    highlight.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    highlight.backgroundColor = TiebaChromeTheme.current.tint.withAlphaComponent(0.16)
+    highlight.isUserInteractionEnabled = false
+    cell.contentView.addSubview(highlight)
+    UIView.animate(withDuration: 0.6, delay: 1, options: [.allowUserInteraction, .curveEaseOut]) {
+      highlight.alpha = 0
+    } completion: { _ in
+      highlight.removeFromSuperview()
     }
   }
 
@@ -772,8 +819,8 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       TiebaNavigator.shared.navigate(.user(uid: uid))
     case .toggleSeeLz, .selectSort:
       break
-    case .reply(let rowId, let childId):
-      guard post.id == rowId, childId == nil else { return }
+    case .reply(let rowId):
+      guard post.id == rowId else { return }
       presentReplyComposer(replyTo: post)
     }
   }
@@ -843,8 +890,8 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       TiebaLinkOpener.open(url)
     case .delete, .subPosts, .toggleSeeLz, .selectSort:
       break
-    case .reply(let rowId, let childId):
-      guard post.id == rowId, childId == nil else { return }
+    case .reply(let rowId):
+      guard post.id == rowId else { return }
       presentReplyComposer(replyTo: nil)
     }
   }

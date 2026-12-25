@@ -99,7 +99,7 @@ public final class TiebaMainTabBarController: UITabBarController {
     registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (self: Self, _: UITraitCollection) in
       self.configureSidebar()
     }
-    if #available(iOS 26.0, *) { fingerDirection.attach(to: view) }
+    if #available(iOS 26.0, *) { minimizer.attach(to: view) }
     // 底栏不发按压手势：底栏项的视图层级不是公开的 UIControl 保证（栏内 hitTest
     // 找不到 UIControl ⇒ 手势永远不发触觉）。底栏触觉由下面的 delegate 回调发。
   }
@@ -195,33 +195,13 @@ public final class TiebaMainTabBarController: UITabBarController {
     }
   }
 
-  /// fork：手指往下滑时强制展开底栏。系统的 .onScrollDown 按文档应在往回翻时展开，
-  /// 真机上收起后却不展开（用户反馈）。没有公开的「展开」方法，改用 .never 让它展开，
-  /// 手指再往上滑时换回 .onScrollDown，收起仍由系统负责。
-  private var holdsTabBarExpanded = false {
-    didSet {
-      if oldValue != holdsTabBarExpanded { applyMinimizeBehavior() }
-    }
-  }
+  private lazy var minimizer = TiebaTabBarMinimizer(controller: self)
 
-  private lazy var fingerDirection = TiebaFingerDirectionObserver { [weak self] movingDown in
-    self?.holdsTabBarExpanded = movingDown
-  }
-
-  /// 收纳方式的唯一写入点。17/18 没有滚动收纳，底栏常驻。
+  /// 收纳方式的唯一写入点是 minimizer，这里只决定用哪种策略。
   private func applyMinimizeBehavior() {
-    guard #available(iOS 26.0, *) else { return }
     let regular = traitCollection.userInterfaceIdiom == .pad
       && traitCollection.horizontalSizeClass == .regular
-    let wanted: UITabBarController.MinimizeBehavior
-    if regular {
-      wanted = .automatic
-    } else if tabBarMinimizeEnabled, !holdsTabBarExpanded {
-      wanted = .onScrollDown
-    } else {
-      wanted = .never
-    }
-    if tabBarMinimizeBehavior != wanted { tabBarMinimizeBehavior = wanted }
+    minimizer.policy = regular ? .automatic : (tabBarMinimizeEnabled ? .followFinger : .off)
   }
 }
 

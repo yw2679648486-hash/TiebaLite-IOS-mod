@@ -26,7 +26,8 @@ public enum TiebaRoute: Equatable, Hashable, Sendable {
     floor: Int?,
     threadAuthorId: String,
     forumName: String,
-    threadTitle: String
+    threadTitle: String,
+    focusId: String? = nil
   )
   case threadMore(id: String, canDelete: Bool, seeLz: Bool, sort: TiebaThreadSort)
 
@@ -120,7 +121,7 @@ public enum TiebaRoute: Equatable, Hashable, Sendable {
         ("seeLz", seeLz ? "1" : nil),
         ("fromFavorites", fromFavorites ? "1" : nil),
       ])
-    case .subposts(let threadId, let postId, let forumId, let floor, let threadAuthorId, let forumName, let threadTitle):
+    case .subposts(let threadId, let postId, let forumId, let floor, let threadAuthorId, let forumName, let threadTitle, let focusId):
       return "/thread/\(Self.segment(threadId))/subposts" + Self.query([
         ("postId", postId),
         ("forumId", forumId),
@@ -128,6 +129,7 @@ public enum TiebaRoute: Equatable, Hashable, Sendable {
         ("threadAuthorId", threadAuthorId),
         ("forumName", forumName),
         ("threadTitle", threadTitle),
+        ("focusId", focusId),
       ])
     case .threadMore(let id, let canDelete, let seeLz, let sort):
       // 0/1 都进签名：与旧参数的形状一致（回调式 sheet 只有这几项决定内容）。

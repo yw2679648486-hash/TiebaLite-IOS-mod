@@ -334,7 +334,8 @@ extension TiebaThreadViewController {
     return "https://tieba.baidu.com/p/\(threadId)?pid=\(postId)\(seeLz ? "&see_lz=1" : "")"
   }
 
-  func openSubPosts(_ post: TiebaThreadPost) {
+  /// focusId = 进页后要定位到的那条楼中楼；nil = 从头看。
+  func openSubPosts(_ post: TiebaThreadPost, focusId: String? = nil) {
     guard !post.id.isEmpty else { return }
     TiebaNavigator.shared.navigate(
       .subposts(
@@ -346,7 +347,8 @@ extension TiebaThreadViewController {
         floor: post.floor > 0 ? post.floor : nil,
         threadAuthorId: thread?.authorId ?? "",
         forumName: thread?.forumName ?? "",
-        threadTitle: thread?.title ?? ""
+        threadTitle: thread?.title ?? "",
+        focusId: focusId
       )
     )
   }
