@@ -52,6 +52,23 @@ final class TabVC: UITabBarController {
     obs.attach(to: view)
     CADisplayLink(target: self, selector: #selector(tick)).add(to: .main, forMode: .common)
   }
+  func callExpand() {
+    let sel = NSSelectorFromString("_setMinimized:")
+    guard let m = class_getInstanceMethod(UITabBar.self, sel) else { log("NO SELECTOR"); return }
+    typealias Fn = @convention(c) (AnyObject, Selector, Bool) -> Void
+    unsafeBitCast(method_getImplementation(m), to: Fn.self)(tabBar, sel, false)
+    log("CALLED")
+  }
+  func wide(_ v: UIView, _ out: inout [String]) {
+    let n = NSStringFromClass(type(of: v))
+    if v is UITableView { return }
+    if ["orph", "eparent", "Portal", "GlassCont", "Platter"].contains(where: n.contains) {
+      let l = v.layer.presentation() ?? v.layer
+      let f = l.superlayer.map { $0.convert(l.frame, to: nil) } ?? l.frame
+      out.append(String(format: "%@(%.0f,%.0f,%.0f,%.0f%@)", String(n.suffix(26)), f.minX, f.minY, f.width, f.height, v.isHidden ? " H" : ""))
+    }
+    v.subviews.forEach { wide($0, &out) }
+  }
   func turn(_ down: Bool) {
     if probeMode == "native" { return }
     if !down { tabBarMinimizeBehavior = .onScrollDown; return }
@@ -65,6 +82,10 @@ final class TabVC: UITabBarController {
         self.view.setNeedsLayout(); self.tabBar.setNeedsLayout()
         self.view.layoutIfNeeded(); self.tabBar.layoutIfNeeded()
       }
+    case "setMin": callExpand()
+    case "setMinAnim":
+      UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { self.callExpand() }
+    case "setMinThenNever": callExpand(); tabBarMinimizeBehavior = .never
     default: tabBarMinimizeBehavior = .never
     }
   }
@@ -80,6 +101,8 @@ final class TabVC: UITabBarController {
   @objc func tick() {
     var out: [String] = []
     collect(tabBar, 0, &out)
+    if let w = view.window { out.append("WIDE"); wide(w, &out) }
+    if tabBar.responds(to: NSSelectorFromString("_isMinimized")) { out.append("min=\(tabBar.value(forKey: "_isMinimized") ?? "?")") }
     let s = out.joined(separator: " ")
     if s != last { last = s; log("F " + s) }
   }

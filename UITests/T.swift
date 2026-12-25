@@ -2,7 +2,7 @@ import XCTest
 final class T: XCTestCase {
   override func setUp() { continueAfterFailure = true }
   func testModes() {
-    for m in ["native", "never", "automatic", "animOnly", "animLayout", "dump"] {
+    for m in ["never", "setMin", "setMinAnim", "setMinThenNever", "animLayout", "native", "dump"] {
       let app = XCUIApplication()
       app.launchArguments = ["-mode", m]
       app.launch()
@@ -13,7 +13,7 @@ final class T: XCTestCase {
           .press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: b)), withVelocity: 500, thenHoldForDuration: 0.3)
       }
       drag(0.75, 0.25); drag(0.75, 0.25); sleep(1)
-      drag(0.35, 0.6); sleep(2)
+      drag(0.35, 0.6); sleep(2); drag(0.75, 0.35); sleep(1); drag(0.35, 0.6); sleep(2)
       if m == "native" { drag(0.25, 0.8); sleep(2) }
       drag(0.75, 0.35); sleep(1)
       app.terminate()
