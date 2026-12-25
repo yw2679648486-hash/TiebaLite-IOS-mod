@@ -102,7 +102,6 @@ final class TabVC: UITabBarController {
     var out: [String] = []
     collect(tabBar, 0, &out)
     if let w = view.window { out.append("WIDE"); wide(w, &out) }
-    if tabBar.responds(to: NSSelectorFromString("_isMinimized")) { out.append("min=\(tabBar.value(forKey: "_isMinimized") ?? "?")") }
     let s = out.joined(separator: " ")
     if s != last { last = s; log("F " + s) }
   }

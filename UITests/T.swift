@@ -2,7 +2,7 @@ import XCTest
 final class T: XCTestCase {
   override func setUp() { continueAfterFailure = true }
   func testModes() {
-    for m in ["never", "setMin", "setMinAnim", "setMinThenNever", "animLayout", "native", "dump"] {
+    for m in ["never", "animOnly", "animLayout", "automatic", "native", "dump", "setMin", "setMinAnim"] {
       let app = XCUIApplication()
       app.launchArguments = ["-mode", m]
       app.launch()
