@@ -1,11 +1,13 @@
 import XCTest
 final class T: XCTestCase {
+  override func setUp() { continueAfterFailure = true }
   func testModes() {
-    for m in ["native", "never", "automatic", "animOnly", "animLayout"] {
+    for m in ["native", "never", "automatic", "animOnly", "animLayout", "dump"] {
       let app = XCUIApplication()
       app.launchArguments = ["-mode", m]
       app.launch()
-      sleep(2)
+      sleep(3)
+      if m == "dump" { sleep(4); app.terminate(); continue }
       func drag(_ a: CGFloat, _ b: CGFloat) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: a))
           .press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: b)), withVelocity: 500, thenHoldForDuration: 0.3)

@@ -12,16 +12,15 @@ func log(_ s: String) {
 
 func dumpMethods() {
   var n: UInt32 = 0
-  let list = objc_copyClassList(&n)!
   let words = ["inimiz", "ollaps", "xpand", "morph", "crollP", "crollI"]
+  guard let image = class_getImageName(UITabBar.self), let names = objc_copyClassNamesForImage(image, &n) else { return }
   for i in 0..<Int(n) {
-    let c: AnyClass = list[i]
-    let name = NSStringFromClass(c)
+    let name = String(cString: names[i])
     let tab = name.contains("TabBar") || name.contains("TabContainer")
     guard tab || name.hasPrefix("UI") || name.hasPrefix("_UI") else { continue }
     if tab { log("CLASS \(name)") }
     var m: UInt32 = 0
-    guard let ms = class_copyMethodList(c, &m) else { continue }
+    guard let c = objc_getClass(names[i]) as? AnyClass, let ms = class_copyMethodList(c, &m) else { continue }
     for j in 0..<Int(m) {
       let s = NSStringFromSelector(method_getName(ms[j]))
       if s.contains("inimiz") || (tab && words.contains(where: s.contains)) { log("  \(name) \(s) \(String(cString: method_getTypeEncoding(ms[j])!))") }
@@ -92,7 +91,7 @@ final class AppDel: UIResponder, UIApplicationDelegate {
     window = UIWindow(frame: UIScreen.main.bounds)
     window?.rootViewController = TabVC(); window?.makeKeyAndVisible()
     log("iOS \(UIDevice.current.systemVersion) mode \(probeMode)")
-    if probeMode == "native" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { dumpMethods() } }
+    if probeMode == "dump" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { dumpMethods(); log("DUMP END") } }
     return true
   }
 }
