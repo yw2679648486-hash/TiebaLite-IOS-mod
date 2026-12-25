@@ -1,7 +1,7 @@
 import XCTest
 final class T: XCTestCase {
   override func setUp() { continueAfterFailure = true }
-  func run(_ m: String) {
+  func unusedRun(_ m: String) {
     let app = XCUIApplication()
     app.launchArguments = ["-mode", m]
     app.launch()
@@ -21,12 +21,20 @@ final class T: XCTestCase {
     drag(0.75, 0.35); sleep(1)
     app.terminate()
   }
-  func test1Tap() { run("tap") }
-  func test2Prov() { run("prov") }
-  func test3Dump() { run("dump") }
-  func test4ProvAnim() { run("provAnim") }
-  func test5Flick() { run("flick") }
-  func test6Select() { run("select") }
-  func test7ScrollUp() { run("scrollUpMode") }
-  func test8SetMin() { run("setMin") }
+  func seq(_ m: String, _ steps: [(CGFloat, CGFloat, CGFloat, UInt32)]) {
+    let app = XCUIApplication()
+    app.launchArguments = ["-mode", m]
+    app.launch()
+    sleep(2)
+    for (a, b, v, pause) in steps {
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: a))
+        .press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: b)), withVelocity: XCUIGestureVelocity(v), thenHoldForDuration: v > 1000 ? 0 : 0.2)
+      sleep(pause)
+    }
+    app.terminate()
+  }
+  // collapse, slow back = expand, back again, collapse, fast back = expand
+  func test1() { seq("final1", [(0.75, 0.25, 500, 0), (0.75, 0.25, 500, 1), (0.35, 0.55, 500, 0), (0.35, 0.55, 500, 2), (0.35, 0.5, 500, 1), (0.75, 0.25, 500, 1), (0.35, 0.6, 3000, 2)]) }
+  // pull at the top while expanded, tiny up then down, never collapsed
+  func test2() { seq("final2", [(0.35, 0.6, 500, 1), (0.5, 0.48, 200, 0), (0.4, 0.6, 500, 2), (0.75, 0.25, 500, 1), (0.35, 0.6, 500, 2)]) }
 }

@@ -54,6 +54,7 @@ final class ListVC: UITableViewController {
 
 final class TabVC: UITabBarController {
   var last = ""
+  lazy var minimizer = TiebaTabBarMinimizer(controller: self)
   lazy var obs = TiebaFingerDirectionObserver { [weak self] down in
     log("DIR \(down ? "down" : "up")"); self?.turn(down)
   }
@@ -66,6 +67,7 @@ final class TabVC: UITabBarController {
     }
     tabBarMinimizeBehavior = .onScrollDown
     obs.attach(to: view)
+    if probeMode.hasPrefix("final") { minimizer.policy = .followFinger; minimizer.attach(to: view) }
     CADisplayLink(target: self, selector: #selector(tick)).add(to: .main, forMode: .common)
   }
   func callExpand() {
@@ -101,7 +103,7 @@ final class TabVC: UITabBarController {
     v.subviews.forEach { wide($0, &out) }
   }
   func turn(_ down: Bool) {
-    if probeMode == "native" { return }
+    if probeMode == "native" || probeMode.hasPrefix("final") { return }
     if !down { tabBarMinimizeBehavior = .onScrollDown; return }
     switch probeMode {
     case "automatic": tabBarMinimizeBehavior = .automatic
@@ -138,6 +140,7 @@ final class TabVC: UITabBarController {
     var out: [String] = []
     collect(tabBar, 0, &out)
     if let w = view.window { out.append("WIDE"); wide(w, &out) }
+    out.append("beh=\(tabBarMinimizeBehavior.rawValue)")
     let s = out.joined(separator: " ")
     if s != last { last = s; log("F " + s) }
   }
