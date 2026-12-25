@@ -12,6 +12,7 @@ final class T: XCTestCase {
       }
       drag(0.75, 0.25); drag(0.75, 0.25); sleep(1)
       drag(0.35, 0.6); sleep(2)
+      if m == "native" { drag(0.25, 0.8); sleep(2) }
       drag(0.75, 0.35); sleep(1)
       app.terminate()
     }

@@ -20,8 +20,8 @@ jobs:
           d=json.load(sys.stdin)['devices']
           ks=sorted([k for k in d if 'iOS-26' in k and any('iPhone 17' in x['name'] for x in d[k])], key=lambda k:[int(p) for p in k.split('iOS-')[1].split('-')])
           print([x['udid'] for x in d[ks[-1]] if 'iPhone 17' in x['name']][0])")
+          xcodebuild build-for-testing -project Probe.xcodeproj -scheme Probe -destination 'generic/platform=iOS Simulator' -derivedDataPath dd -quiet ONLY_ACTIVE_ARCH=YES ARCHS=$(uname -m)
           xcrun simctl boot $udid; xcrun simctl bootstatus $udid -b
-          xcodebuild build-for-testing -project Probe.xcodeproj -scheme Probe -destination id=$udid -derivedDataPath dd -quiet
           xcrun simctl io $udid recordVideo --codec h264 out/video.mov & rec=$!
           xcodebuild test-without-building -project Probe.xcodeproj -scheme Probe -destination id=$udid -derivedDataPath dd -parallel-testing-enabled NO | tail -40 || true
           kill -INT $rec; wait $rec || true

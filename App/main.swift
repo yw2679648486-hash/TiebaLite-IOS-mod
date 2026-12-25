@@ -1,8 +1,8 @@
 import UIKit
 import ObjectiveC
 
-let mode = UserDefaults.standard.string(forKey: "mode") ?? "never"
-let logURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("log-\(mode).txt")
+let probeMode = UserDefaults.standard.string(forKey: "mode") ?? "never"
+let logURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("log-\(probeMode).txt")
 FileManager.default.createFile(atPath: logURL.path, contents: nil)
 let handle = try! FileHandle(forWritingTo: logURL)
 let t0 = CACurrentMediaTime()
@@ -17,13 +17,14 @@ func dumpMethods() {
   for i in 0..<Int(n) {
     let c: AnyClass = list[i]
     let name = NSStringFromClass(c)
-    guard name.contains("TabBar") || name.contains("TabContainer") else { continue }
-    log("CLASS \(name)")
+    let tab = name.contains("TabBar") || name.contains("TabContainer")
+    guard tab || name.hasPrefix("UI") || name.hasPrefix("_UI") else { continue }
+    if tab { log("CLASS \(name)") }
     var m: UInt32 = 0
     guard let ms = class_copyMethodList(c, &m) else { continue }
     for j in 0..<Int(m) {
       let s = NSStringFromSelector(method_getName(ms[j]))
-      if words.contains(where: s.contains) { log("  \(name) \(s) \(String(cString: method_getTypeEncoding(ms[j])!))") }
+      if s.contains("inimiz") || (tab && words.contains(where: s.contains)) { log("  \(name) \(s) \(String(cString: method_getTypeEncoding(ms[j])!))") }
     }
     free(ms)
   }
@@ -53,9 +54,9 @@ final class TabVC: UITabBarController {
     CADisplayLink(target: self, selector: #selector(tick)).add(to: .main, forMode: .common)
   }
   func turn(_ down: Bool) {
-    if mode == "native" { return }
+    if probeMode == "native" { return }
     if !down { tabBarMinimizeBehavior = .onScrollDown; return }
-    switch mode {
+    switch probeMode {
     case "automatic": tabBarMinimizeBehavior = .automatic
     case "animOnly":
       UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { self.tabBarMinimizeBehavior = .never }
@@ -71,7 +72,10 @@ final class TabVC: UITabBarController {
   func collect(_ v: UIView, _ d: Int, _ out: inout [String]) {
     let l = v.layer.presentation() ?? v.layer
     let f = l.frame
-    out.append(String(format: "%d:%@(%.0f,%.0f,%.0f,%.0f a%.2f%@)", d, String(NSStringFromClass(type(of: v)).suffix(26)), f.minX, f.minY, f.width, f.height, l.opacity, v.isHidden ? " H" : ""))
+    let ks = (v.layer.animationKeys() ?? []).map { k in "\(k)/" + String(format: "%.2f", v.layer.animation(forKey: k)?.duration ?? 0) }.joined(separator: ",")
+    var extra: String = v.isHidden ? " H" : ""
+    if !ks.isEmpty { extra += " <\(ks)>" }
+    out.append(String(format: "%d:%@(%.0f,%.0f,%.0f,%.0f a%.2f%@)", d, String(NSStringFromClass(type(of: v)).suffix(26)), f.minX, f.minY, f.width, f.height, l.opacity, extra))
     if d < 4 { v.subviews.forEach { collect($0, d + 1, &out) } }
   }
   @objc func tick() {
@@ -87,8 +91,8 @@ final class AppDel: UIResponder, UIApplicationDelegate {
   func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
     window = UIWindow(frame: UIScreen.main.bounds)
     window?.rootViewController = TabVC(); window?.makeKeyAndVisible()
-    log("iOS \(UIDevice.current.systemVersion) mode \(mode)")
-    if mode == "native" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { dumpMethods() } }
+    log("iOS \(UIDevice.current.systemVersion) mode \(probeMode)")
+    if probeMode == "native" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { dumpMethods() } }
     return true
   }
 }
