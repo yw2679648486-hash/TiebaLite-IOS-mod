@@ -1,0 +1,31 @@
+name: Tab bar probe
+on: {push: {branches: ['probe/**']}}
+jobs:
+  probe:
+    strategy: {fail-fast: false, matrix: {os: [macos-26, macos-15]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run
+        run: |
+          mkdir -p out
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          xcrun simctl list runtimes
+          which xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen
+          udid=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          ks=sorted([k for k in d if 'iOS-26' in k and any('iPhone 17' in x['name'] for x in d[k])], key=lambda k:[int(p) for p in k.split('iOS-')[1].split('-')])
+          print([x['udid'] for x in d[ks[-1]] if 'iPhone 17' in x['name']][0])")
+          xcrun simctl boot $udid; xcrun simctl bootstatus $udid -b
+          xcodebuild build-for-testing -project Probe.xcodeproj -scheme Probe -destination id=$udid -derivedDataPath dd -quiet
+          xcrun simctl io $udid recordVideo --codec h264 out/video.mov & rec=$!
+          xcodebuild test-without-building -project Probe.xcodeproj -scheme Probe -destination id=$udid -derivedDataPath dd -parallel-testing-enabled NO | tail -40 || true
+          kill -INT $rec; wait $rec || true
+          cp "$(xcrun simctl get_app_container $udid com.probe.app data)"/Documents/*.txt out/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "probe-${{ matrix.os }}", path: out}

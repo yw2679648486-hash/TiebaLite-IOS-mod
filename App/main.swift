@@ -1,0 +1,95 @@
+import UIKit
+import ObjectiveC
+
+let mode = UserDefaults.standard.string(forKey: "mode") ?? "never"
+let logURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("log-\(mode).txt")
+FileManager.default.createFile(atPath: logURL.path, contents: nil)
+let handle = try! FileHandle(forWritingTo: logURL)
+let t0 = CACurrentMediaTime()
+func log(_ s: String) {
+  handle.write((String(format: "%.3f ", CACurrentMediaTime() - t0) + s + "\n").data(using: .utf8)!)
+}
+
+func dumpMethods() {
+  var n: UInt32 = 0
+  let list = objc_copyClassList(&n)!
+  let words = ["inimiz", "ollaps", "xpand", "morph", "crollP", "crollI"]
+  for i in 0..<Int(n) {
+    let c: AnyClass = list[i]
+    let name = NSStringFromClass(c)
+    guard name.contains("TabBar") || name.contains("TabContainer") else { continue }
+    log("CLASS \(name)")
+    var m: UInt32 = 0
+    guard let ms = class_copyMethodList(c, &m) else { continue }
+    for j in 0..<Int(m) {
+      let s = NSStringFromSelector(method_getName(ms[j]))
+      if words.contains(where: s.contains) { log("  \(name) \(s) \(String(cString: method_getTypeEncoding(ms[j])!))") }
+    }
+    free(ms)
+  }
+}
+
+final class ListVC: UITableViewController {
+  override func tableView(_ t: UITableView, numberOfRowsInSection s: Int) -> Int { 200 }
+  override func tableView(_ t: UITableView, cellForRowAt i: IndexPath) -> UITableViewCell {
+    let c = UITableViewCell(); c.textLabel?.text = "row \(i.row)"; return c
+  }
+}
+
+final class TabVC: UITabBarController {
+  var last = ""
+  lazy var obs = TiebaFingerDirectionObserver { [weak self] down in
+    log("DIR \(down ? "down" : "up")"); self?.turn(down)
+  }
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    viewControllers = ["house", "bell", "person", "star"].map { n in
+      let v = ListVC(); v.title = n
+      v.tabBarItem = UITabBarItem(title: n, image: UIImage(systemName: n), tag: 0)
+      return UINavigationController(rootViewController: v)
+    }
+    tabBarMinimizeBehavior = .onScrollDown
+    obs.attach(to: view)
+    CADisplayLink(target: self, selector: #selector(tick)).add(to: .main, forMode: .common)
+  }
+  func turn(_ down: Bool) {
+    if mode == "native" { return }
+    if !down { tabBarMinimizeBehavior = .onScrollDown; return }
+    switch mode {
+    case "automatic": tabBarMinimizeBehavior = .automatic
+    case "animOnly":
+      UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { self.tabBarMinimizeBehavior = .never }
+    case "animLayout":
+      UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+        self.tabBarMinimizeBehavior = .never
+        self.view.setNeedsLayout(); self.tabBar.setNeedsLayout()
+        self.view.layoutIfNeeded(); self.tabBar.layoutIfNeeded()
+      }
+    default: tabBarMinimizeBehavior = .never
+    }
+  }
+  func collect(_ v: UIView, _ d: Int, _ out: inout [String]) {
+    let l = v.layer.presentation() ?? v.layer
+    let f = l.frame
+    out.append(String(format: "%d:%@(%.0f,%.0f,%.0f,%.0f a%.2f%@)", d, String(NSStringFromClass(type(of: v)).suffix(26)), f.minX, f.minY, f.width, f.height, l.opacity, v.isHidden ? " H" : ""))
+    if d < 4 { v.subviews.forEach { collect($0, d + 1, &out) } }
+  }
+  @objc func tick() {
+    var out: [String] = []
+    collect(tabBar, 0, &out)
+    let s = out.joined(separator: " ")
+    if s != last { last = s; log("F " + s) }
+  }
+}
+
+final class AppDel: UIResponder, UIApplicationDelegate {
+  var window: UIWindow?
+  func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+    window = UIWindow(frame: UIScreen.main.bounds)
+    window?.rootViewController = TabVC(); window?.makeKeyAndVisible()
+    log("iOS \(UIDevice.current.systemVersion) mode \(mode)")
+    if mode == "native" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { dumpMethods() } }
+    return true
+  }
+}
+UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(AppDel.self))
