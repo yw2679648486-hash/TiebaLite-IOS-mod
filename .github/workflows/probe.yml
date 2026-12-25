@@ -29,11 +29,11 @@ jobs:
           xcrun simctl io $udid recordVideo --codec h264 out/video.mov & rec=$!
           for i in 1 2 3; do
             run || true; grab
-            grep -q "DIR down" out/log-native.txt && break
+            grep -q "DIR down" out/log-flick.txt && break
           done
           kill -INT $rec; wait $rec || true
           cp ~/Library/Logs/DiagnosticReports/Probe* out/ 2>/dev/null || true
-          grep -q "DIR down" out/log-native.txt
+          grep -q "DIR down" out/log-flick.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "probe-${{ matrix.os }}", path: out}

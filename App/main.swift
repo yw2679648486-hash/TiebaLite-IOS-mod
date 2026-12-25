@@ -10,7 +10,23 @@ func log(_ s: String) {
   handle.write((String(format: "%.3f ", CACurrentMediaTime() - t0) + s + "\n").data(using: .utf8)!)
 }
 
+func dumpAll(_ c: AnyClass) {
+  var k: AnyClass? = c
+  while let cls = k, cls != NSObject.self {
+    var m: UInt32 = 0
+    let name = NSStringFromClass(cls)
+    if let ms = class_copyMethodList(cls, &m) { for j in 0..<Int(m) { log("ALL \(name) \(NSStringFromSelector(method_getName(ms[j])))") }; free(ms) }
+    var n: UInt32 = 0
+    if let iv = class_copyIvarList(cls, &n) { for j in 0..<Int(n) { log("IVAR \(name) \(ivar_getName(iv[j]).map { String(cString: $0) } ?? "")") }; free(iv) }
+    k = class_getSuperclass(cls)
+  }
+}
 func dumpMethods() {
+  if let t = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.windows.first?.rootViewController as? TabVC }).first {
+    if let p = t.provider() { dumpAll(type(of: p)) } else { log("NO PROVIDER") }
+    for n in ["_UITabBarControllerVisualStyle"] { if let c = NSClassFromString(n) { dumpAll(c) } }
+    if let v = (t.responds(to: NSSelectorFromString("_visualStyle")) ? t.perform(NSSelectorFromString("_visualStyle"))?.takeUnretainedValue() as? NSObject : nil) { dumpAll(type(of: v)) }
+  }
   var n: UInt32 = 0
   let words = ["inimiz", "ollaps", "xpand", "morph", "crollP", "crollI"]
   guard let image = class_getImageName(UITabBar.self), let names = objc_copyClassNamesForImage(image, &n) else { return }
@@ -59,6 +75,21 @@ final class TabVC: UITabBarController {
     unsafeBitCast(method_getImplementation(m), to: Fn.self)(tabBar, sel, false)
     log("CALLED")
   }
+  func provider() -> NSObject? {
+    let sel = NSSelectorFromString("_visualProvider")
+    if tabBar.responds(to: sel) { return tabBar.perform(sel)?.takeUnretainedValue() as? NSObject }
+    if let v = class_getInstanceVariable(UITabBar.self, "_visualProvider") { return object_getIvar(tabBar, v) as? NSObject }
+    return nil
+  }
+  func callProvider() {
+    let sel = NSSelectorFromString("setMinimized:")
+    guard let p = provider() else { log("NO PROVIDER"); return }
+    log("PROVIDER \(NSStringFromClass(type(of: p))) resp \(p.responds(to: sel))")
+    guard let m = class_getInstanceMethod(type(of: p), sel) else { return }
+    typealias Fn = @convention(c) (AnyObject, Selector, Bool) -> Void
+    unsafeBitCast(method_getImplementation(m), to: Fn.self)(p, sel, false)
+    log("CALLED")
+  }
   func wide(_ v: UIView, _ out: inout [String]) {
     let n = NSStringFromClass(type(of: v))
     if v is UITableView { return }
@@ -85,7 +116,12 @@ final class TabVC: UITabBarController {
     case "setMin": callExpand()
     case "setMinAnim":
       UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { self.callExpand() }
-    case "setMinThenNever": callExpand(); tabBarMinimizeBehavior = .never
+    case "prov": callProvider()
+    case "provAnim":
+      UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { self.callProvider() }
+    case "select": let i = selectedIndex; selectedIndex = i
+    case "scrollUpMode": tabBarMinimizeBehavior = .onScrollUp
+    case "tap", "flick", "dump": break
     default: tabBarMinimizeBehavior = .never
     }
   }
@@ -106,6 +142,8 @@ final class TabVC: UITabBarController {
     if s != last { last = s; log("F " + s) }
   }
 }
+
+NSSetUncaughtExceptionHandler { e in log("EXC \(e.name.rawValue) \(e.reason ?? "")") }
 
 final class AppDel: UIResponder, UIApplicationDelegate {
   var window: UIWindow?
