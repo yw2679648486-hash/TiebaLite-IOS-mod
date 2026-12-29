@@ -14,9 +14,9 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>TiebaLiteModVersion</key>
-	<string>3.11</string>
+	<string>3.12</string>
 	<key>CFBundleDisplayName</key>
-	<string>TiebaLite</string>
+	<string>贴吧Lite</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -123,7 +123,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Allow $(PRODUCT_NAME) to access your microphone</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>TiebaLite 需要保存图片到相册。</string>
+	<string>贴吧Lite 需要保存图片到相册。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Allow $(PRODUCT_NAME) to access your photos</string>
 	<key>NSSupportsLiveActivities</key>

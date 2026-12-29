@@ -175,15 +175,84 @@ enum TiebaSearchAPI {
     }
   }
 
-  // MARK: - 吧内搜索（st: 1 时间 / 2 相关性；tt: 1 仅主题贴 / 2 全部）
+  // MARK: - 吧内搜索（st: 1 时间 / 2 相关性；tt: 1 仅主题贴 / 2 全部 / 3 仅回复）
 
-  static func posts(
+  private struct PostBatch: Sendable {
+    var hits: [PostHit]
+    var hasMore: Bool
+  }
+
+  /// 一路搜索请求的进度。
+  struct PostSource: Sendable {
+    let sortType: Int
+    let filterType: Int
+    var page = 0
+    var hasMore = true
+  }
+
+  /// 服务端的「全部」不可靠：同一个请求有时整页只回主题帖，回复也只给一小部分
+  /// （2026-12-29 实测）。所以另外搜「仅回复」，按时间排时两种排序都取，再合并去重。
+  /// 第一路是主力，决定分页和报错；其余只作补充。
+  static func postSources(sortType: Int, filterType: Int) -> [PostSource] {
+    guard filterType != 1 else { return [PostSource(sortType: sortType, filterType: 1)] }
+    var sources = [PostSource(sortType: sortType, filterType: filterType)]
+    if filterType == 2 { sources.append(PostSource(sortType: sortType, filterType: 3)) }
+    if sortType == 1 { sources.append(PostSource(sortType: 2, filterType: 3)) }
+    return sources
+  }
+
+  /// 各路同时取下一页，成功的推进页码。返回与 sources 对应的结果，没取或失败的为 nil。
+  static func nextPosts(
+    keyword: String, forumName: String, sources: inout [PostSource]
+  ) async throws -> [[PostHit]?] {
+    typealias Outcome = Result<PostBatch, any Error>
+    let active = sources.enumerated().filter { $0.element.hasMore }
+    let outcomes = await withTaskGroup(of: (Int, Outcome).self) { group in
+      for (index, source) in active {
+        group.addTask {
+          do {
+            let batch = try await posts(
+              keyword: keyword, forumName: forumName, page: source.page + 1,
+              sortType: source.sortType, filterType: source.filterType,
+              timeoutMs: index == 0 ? 15000 : 6000)
+            return (index, .success(batch))
+          } catch {
+            return (index, .failure(error))
+          }
+        }
+      }
+      var all: [Int: Outcome] = [:]
+      for await (index, outcome) in group { all[index] = outcome }
+      return all
+    }
+    var hits = [[PostHit]?](repeating: nil, count: sources.count)
+    var failure: (any Error)?
+    for (index, outcome) in outcomes {
+      switch outcome {
+      case .success(let result):
+        hits[index] = result.hits
+      case .failure(let error):
+        if index == 0 { throw error }
+        failure = error
+      }
+    }
+    if let failure, hits.allSatisfy({ $0 == nil }) { throw failure }
+    for (index, outcome) in outcomes {
+      guard case .success(let result) = outcome else { continue }
+      sources[index].page += 1
+      sources[index].hasMore = result.hasMore
+    }
+    return hits
+  }
+
+  private static func posts(
     keyword: String,
     forumName: String,
     page: Int,
     sortType: Int,
-    filterType: Int
-  ) async throws -> (hits: [PostHit], hasMore: Bool) {
+    filterType: Int,
+    timeoutMs: Double
+  ) async throws -> PostBatch {
     let referer = "https://tieba.baidu.com/mo/q/hybrid-usergrow-search/searchGlobal"
       + "?entryPage=frs&forumName=\(escape(forumName))&_client_version=99.9.101&_client_type=2"
     let root = try await getJSON(
@@ -199,7 +268,8 @@ enum TiebaSearchAPI {
         "cv": "99.9.101",
       ],
       keyword: keyword,
-      referer: referer
+      referer: referer,
+      timeoutMs: timeoutMs
     )
     let data = (root["data"] as? [String: Any]) ?? root
     let list = array(data["post_list"] ?? data["postList"] ?? data) ?? []
@@ -212,14 +282,17 @@ enum TiebaSearchAPI {
       hit.postId = TiebaSimpleRowParser.string(item["pid"] ?? postInfo?["pid"]) ?? ""
       let mainPost = item["main_post"] as? [String: Any] ?? item["mainPost"] as? [String: Any]
       let commentId = TiebaSimpleRowParser.string(item["cid"]) ?? ""
-      // 接口不回楼层号：带 post_info 的是楼中楼，只带 main_post 的是楼层回复，都没有的是主题帖。
-      if let postInfo, !commentId.isEmpty, commentId != "0" {
+      // 接口不回楼层号：有 cid 的是楼中楼，只带 main_post 的是楼层回复，都没有的是主题帖。
+      // post_info（所在楼层）和作者不一定给，给了才显示。
+      if !commentId.isEmpty, commentId != "0" {
         hit.kind = .comment
         hit.commentId = commentId
-        hit.item = replyItem(item, id: hit.id, label: "楼中楼 · 回复", quoted: postInfo, mainPost: mainPost)
+        hit.item = replyItem(
+          item, id: hit.id, label: postInfo == nil ? "楼中楼 · 原帖" : "楼中楼 · 回复",
+          quoted: postInfo ?? mainPost ?? [:], mainPost: mainPost)
       } else if let mainPost {
         hit.kind = .reply
-        hit.item = replyItem(item, id: hit.id, label: "原帖 ·", quoted: mainPost, mainPost: mainPost)
+        hit.item = replyItem(item, id: hit.id, label: "原帖", quoted: mainPost, mainPost: mainPost)
       } else {
         hit.item = typedThreadItem(item)
         hit.item.showForumPill = false
@@ -229,7 +302,7 @@ enum TiebaSearchAPI {
     }
     let hasMore = (TiebaSimpleRowParser.double(data["has_more"] ?? data["hasMore"]) ?? 0) == 1
       || (data["has_more"] == nil && data["hasMore"] == nil && hits.count >= 30)
-    return (hits, hasMore)
+    return PostBatch(hits: hits, hasMore: hasMore)
   }
 
   // MARK: - 行字典
@@ -333,7 +406,7 @@ enum TiebaSearchAPI {
     feed.isShareThread = true
     feed.originThread = TiebaTypedOriginThread(
       threadId: feed.threadId,
-      forumName: "\(label) \(author.isEmpty ? "吧友" : author)"
+      forumName: (author.isEmpty ? label : "\(label) \(author)")
         + (replies > 0 ? " · 帖子共 \(TiebaForumFormat.count(Int(replies))) 条回复" : ""),
       title: TiebaSimpleRowParser.string(mainPost?["title"] ?? quoted["title"]) ?? "",
       contentText: htmlToText(TiebaSimpleRowParser.string(quoted["content"]) ?? "")
@@ -425,7 +498,8 @@ enum TiebaSearchAPI {
     path: String,
     query: [String: String],
     keyword: String,
-    referer: String? = nil
+    referer: String? = nil,
+    timeoutMs: Double = 15000
   ) async throws -> [String: Any] {
     var components = URLComponents()
     components.scheme = "https"
@@ -474,7 +548,7 @@ enum TiebaSearchAPI {
       body: nil,
       formParts: [],
       requestId: "native-search-\(UUID().uuidString)",
-      timeoutMs: 15000
+      timeoutMs: timeoutMs
     )
     guard (200..<300).contains(response.status) else { throw TiebaForumAPIError.http(response.status) }
     captureBaiduId(response.setCookies)

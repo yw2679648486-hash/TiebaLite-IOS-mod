@@ -31,7 +31,9 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
   private var hasSearched = false
   private var sortType = 1
   private var filterType = 2
-  private var page = 1
+  private var sources: [TiebaSearchAPI.PostSource] = []
+  /// 按时间排时，比主力那一路当前页更早的结果先留着，等翻到那段时间再放出来。
+  private var held: [TiebaSearchAPI.PostHit] = []
   private var hasMore = false
   private var isLoading = false
   private var requestSeq = 0
@@ -165,7 +167,7 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
 
   private func rebuildMenus() {
     let sorts: [(value: Int, title: String)] = [(1, "按时间"), (2, "按相关性")]
-    let filters: [(value: Int, title: String)] = [(2, "全部"), (1, "仅主题贴")]
+    let filters: [(value: Int, title: String)] = [(2, "全部"), (1, "仅主题贴"), (3, "仅回复")]
     sortButton.menu = UIMenu(children: sorts.map { option in
       UIAction(title: option.title, state: sortType == option.value ? .on : .off) { [weak self] _ in
         guard let self, sortType != option.value else { return }
@@ -262,9 +264,10 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
 
   private func runSearch(reset: Bool) {
     guard !keyword.isEmpty, !forumName.isEmpty else { return }
-    // 下一页页码只在成功后提交：失败不回退就会跳过一页（page 保持原值可重试）。
-    let requestPage = reset ? 1 : page + 1
-    if reset { page = 1 }
+    if reset {
+      sources = TiebaSearchAPI.postSources(sortType: sortType, filterType: filterType)
+      held = []
+    }
     requestSeq += 1
     let seq = requestSeq
     isLoading = true
@@ -283,23 +286,19 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
         }
       }
       do {
-        let result = try await TiebaSearchAPI.posts(
-          keyword: keyword,
-          forumName: forumName,
-          page: requestPage,
-          sortType: sortType,
-          filterType: filterType
-        )
-        guard seq == requestSeq else { return }
-        if reset {
-          hits = result.hits
-        } else {
-          // 结果按时间排，翻页期间有新帖时会重复一段。
-          let known = Set(hits.map(\.id))
-          hits.append(contentsOf: result.hits.filter { !known.contains($0.id) })
+        // 服务端会重复回同一页：一轮没有新内容就接着取，最多三轮。
+        for _ in 0..<3 {
+          // 页码只在成功后提交，失败可以原样重试。
+          var next = sources
+          let pages = try await TiebaSearchAPI.nextPosts(
+            keyword: keyword, forumName: forumName, sources: &next)
+          guard seq == requestSeq else { return }
+          sources = next
+          let count = hits.count
+          merge(pages)
+          if hits.count > count || !sources.contains(where: \.hasMore) { break }
         }
-        page = requestPage
-        hasMore = result.hasMore
+        hasMore = sources.contains(where: \.hasMore)
         publish(fresh: reset)
         if hits.isEmpty {
           showState(.empty(
@@ -324,6 +323,30 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
         }
       }
     }
+  }
+
+  /// 把各路结果去重后接到列表末尾。
+  private func merge(_ pages: [[TiebaSearchAPI.PostHit]?]) {
+    var known = Set((hits + held).map(\.id))
+    let groups = pages.map { ($0 ?? []).filter { known.insert($0.id).inserted } }
+    if sortType == 1 {
+      held = (held + groups.joined()).sorted { $0.item.createTime > $1.item.createTime }
+      // 主力还有下一页时，只放出它已经覆盖到的时间段，后面才不会乱序。
+      let floor = sources.first?.hasMore == true
+        ? (pages.first ?? nil)?.map(\.item.createTime).min() ?? 0 : 0
+      let split = held.firstIndex { $0.item.createTime < floor } ?? held.count
+      hits.append(contentsOf: held.prefix(split))
+      held.removeFirst(split)
+      return
+    }
+    // 按相关性排时没有可比的分数：每两条主结果夹一条补充的回复。
+    let extras = groups.dropFirst().flatMap { $0 }
+    var rest = extras[...]
+    for (index, hit) in (groups.first ?? []).enumerated() {
+      hits.append(hit)
+      if index % 2 == 1, let extra = rest.popFirst() { hits.append(extra) }
+    }
+    hits.append(contentsOf: rest)
   }
 
   private func loadMore() {
