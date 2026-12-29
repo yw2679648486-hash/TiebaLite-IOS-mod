@@ -51,6 +51,8 @@ struct TiebaMessageItem {
   var threadId = ""
   var threadTitle = ""
   var postId = ""
+  /// 楼中楼里的回复：postId 是这条回复自己的编号，不是楼层编号。
+  var isFloor = false
   var content = ""
   /// 毫秒（服务端秒级 ×1000，已是毫秒原样）。
   var createTime: Double = 0
@@ -125,7 +127,7 @@ enum TiebaMessageAPI {
       icon: icon.name,
       isUnread: !item.isRead,
       iconSize: 13,
-      contentLines: 2,
+      contentLines: messageContentLines,
       nameSize: 15,
       nameWeight: 600,
       nameLineHeight: 20,
@@ -146,6 +148,9 @@ enum TiebaMessageAPI {
     )
   }
 
+  /// 消息正文最多显示的行数：一般的回复都能看全，超长的才截断。
+  static let messageContentLines = 12
+
   private static func typeIcon(_ tab: TiebaMessageTab, palette: TiebaSimpleRowPalette) -> (name: String, color: UIColor) {
     switch tab {
     case .reply: return ("arrowshape.turn.up.left.fill", palette.base.primary)
@@ -163,6 +168,7 @@ enum TiebaMessageAPI {
     let postId = text(raw["post_id"] ?? raw["postId"] ?? raw["pid"])
     item.threadId = threadId
     item.postId = postId
+    item.isFloor = TiebaJSON.boolValue(raw["is_floor"] ?? raw["isFloor"]) ?? false
     item.id = text(raw["id"] ?? raw["reply_id"] ?? raw["msg_id"])
     if item.id.isEmpty {
       item.id = postId.isEmpty ? threadId : "\(threadId)_\(postId)"

@@ -8,7 +8,8 @@ final class TiebaNotificationsViewController: UIViewController, TiebaTabReselect
 {
   /// 顶栏分段：直接用系统 UISegmentedControl（Liquid Glass 原生材质，iOS 17+ 全版本
   /// 同一实现）。原先 iOS 26 / 旧系统分叉已收敛掉，调用面只剩 selectSegment 一个助手。
-  lazy var segmented: UISegmentedControl = makeSegmentControl()
+  lazy var segmented: TiebaDotSegmentedControl = makeSegmentControl()
+  private var unreadObserver: NSObjectProtocol?
   let container = UIView()
   let stateView = TiebaStateContentView()
   /// F-G：三个页实例常驻（UIPageViewController 装卸的是视图，VC 与滚动位置都在）。
@@ -75,6 +76,11 @@ final class TiebaNotificationsViewController: UIViewController, TiebaTabReselect
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = TiebaListAppearance.pageBackground
+    unreadObserver = NotificationCenter.default.addObserver(
+      forName: TiebaUnreadStore.didChange, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.updateSegmentDots() }
+    }
     stateView.isDark = TiebaChromeTheme.current.dark
     stateView.isHidden = true
     stateView.onButtonPress = { [weak self] id in

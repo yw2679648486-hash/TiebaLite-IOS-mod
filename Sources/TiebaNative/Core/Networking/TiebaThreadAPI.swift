@@ -225,6 +225,8 @@ struct TiebaThreadPage: Sendable {
 /// 楼中楼一页：floorPost = 目标楼层本体（nil = 服务端未下发）。
 struct TiebaThreadFloorPage: Sendable {
   var floorPost: TiebaThreadPost?
+  /// 帖子与吧的信息：从消息、搜索直达时，页面靠它补齐吧和楼主。
+  var thread: TiebaThreadInfo?
   var subPosts: [TiebaThreadPost] = []
   var lastPageNumber = 0
   var current = 1
@@ -470,8 +472,10 @@ enum TiebaThreadAPI {
     subPostId: String? = nil,
     checkingReply: Bool = false
   ) async throws -> TiebaThreadFloorPage {
-    guard !threadId.isEmpty, !postId.isEmpty else { throw TiebaForumAPIError.invalidURL }
-    let coalescingKey = "threadfloor|\(threadId)|\(postId)|\(forumId)|\(page)"
+    guard !threadId.isEmpty, !postId.isEmpty || subPostId?.isEmpty == false else {
+      throw TiebaForumAPIError.invalidURL
+    }
+    let coalescingKey = "threadfloor|\(threadId)|\(postId)|\(forumId)|\(page)|\(subPostId ?? "")"
     let data = try await TiebaForumAPI.protoPost(
       path: "/c/f/pb/floor",
       cmd: "302002&format=protobuf",
@@ -511,6 +515,73 @@ enum TiebaThreadAPI {
     }.value
     TiebaPageCache.debugDidDecode(kind: .thread, pageKey: "floor:\(threadId)", started: started)
     return result
+  }
+
+  // MARK: - 直达某条回复（fork 新增）
+
+  /// 直达某一楼：返回从第一页到目标所在页的全部楼层，前后都能接着看。
+  ///
+  /// 带楼层编号的请求只回「该楼及之后」的楼层；热门排序下更是只有一页、不能续翻。
+  /// 所以固定按正序：先用编号问出它在第几页，再把整页补齐（2026-12-29 实测）。
+  /// skipsEarlier = 目标太靠后，前面的楼层没有一起加载。
+  static func page(
+    threadId: String, revealing postId: String, seeLz: Bool
+  ) async throws -> (page: TiebaThreadPage, skipsEarlier: Bool) {
+    async let first = Self.page(
+      threadId: threadId, page: 1, postId: nil, seeLz: seeLz, sort: .asc, preferCache: false)
+    let anchored = try await Self.page(
+      threadId: threadId, page: 1, postId: postId, seeLz: seeLz, sort: .asc, preferCache: false)
+    let head = try await first
+    let target = max(anchored.current, 1)
+    let skipsEarlier = target > 6
+    let numbers = target == 1 ? [] : Array((skipsEarlier ? target - 1 : 2)...target)
+    let middle = try await withThrowingTaskGroup(of: (Int, [TiebaThreadPost]).self) { group in
+      for number in numbers {
+        group.addTask {
+          let next = try await Self.page(
+            threadId: threadId, page: number, postId: nil, seeLz: seeLz, sort: .asc,
+            preferCache: false)
+          return (number, next.posts)
+        }
+      }
+      var pages: [Int: [TiebaThreadPost]] = [:]
+      for try await (number, posts) in group { pages[number] = posts }
+      return numbers.flatMap { pages[$0] ?? [] }
+    }
+    var result = anchored
+    result.thread = head.thread ?? anchored.thread
+    result.current = target
+    var seen: Set<String> = []
+    let lead = skipsEarlier ? head.posts.filter { $0.floor == 1 } : head.posts
+    result.posts = (lead + middle + anchored.posts).filter { seen.insert($0.id).inserted }
+    return (result, skipsEarlier)
+  }
+
+  /// 直达某条楼中楼：只凭它自己的编号就能取到所在楼层和所在页，再补齐前面各页。
+  static func floor(
+    threadId: String, postId: String, forumId: String, revealing subPostId: String
+  ) async throws -> (page: TiebaThreadFloorPage, skipsEarlier: Bool) {
+    var landed = try await Self.floor(
+      threadId: threadId, postId: postId, forumId: forumId, page: 1, subPostId: subPostId)
+    let parent = landed.floorPost?.id ?? postId
+    let target = landed.current
+    guard target > 1, !parent.isEmpty else { return (landed, false) }
+    guard target <= 10 else { return (landed, true) }
+    let earlier = try await withThrowingTaskGroup(of: (Int, [TiebaThreadPost]).self) { group in
+      for number in 1..<target {
+        group.addTask {
+          let next = try await Self.floor(
+            threadId: threadId, postId: parent, forumId: forumId, page: number)
+          return (number, next.subPosts)
+        }
+      }
+      var pages: [Int: [TiebaThreadPost]] = [:]
+      for try await (number, posts) in group { pages[number] = posts }
+      return (1..<target).flatMap { pages[$0] ?? [] }
+    }
+    var seen: Set<String> = []
+    landed.subPosts = (earlier + landed.subPosts).filter { seen.insert($0.id).inserted }
+    return (landed, false)
   }
 
   // MARK: - 映射（pbPage 投影；本页直接读生成类型）
@@ -624,6 +695,9 @@ enum TiebaThreadAPI {
       result.floorPost = post(data.post, threadId: threadId, users: [:])
     }
     result.subPosts = data.subpostList.compactMap(subPost)
+    if data.hasThread || data.hasForum {
+      result.thread = thread(data.thread, forum: data.hasForum ? data.forum : nil)
+    }
     result.lastPageNumber = Int(data.page.totalPage)
     let current = data.page.currentPage > 0 ? Int(data.page.currentPage) : page
     let total = data.page.totalPage > 0 ? Int(data.page.totalPage) : Int(data.page.totalCount)

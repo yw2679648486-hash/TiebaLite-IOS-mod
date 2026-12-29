@@ -1,5 +1,5 @@
 // 吧内搜索（旧实现）：搜索框 + 排序/筛选
-// 菜单（UIMenu）+ 吧维度历史 + 结果（消息行；带 pid 的直达楼中楼）。
+// 菜单（UIMenu）+ 吧维度历史 + 结果（信息流卡片；回复类结果直达那一楼或那条评论）。
 import UIKit
 
 final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen {
@@ -23,6 +23,9 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
   private let pill = TiebaPhotoBrowserPillView()
 
   private var hits: [TiebaSearchAPI.PostHit] = []
+  /// 点过「加载更多」的长文，和正在提交点赞的帖子。
+  private var expandedIds: Set<String> = []
+  private var likesInFlight: Set<String> = []
   private var history: [TiebaSearchHistory.Item] = []
   private var keyword = ""
   private var hasSearched = false
@@ -48,7 +51,7 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
 
   override func viewDidLoad() {
     super.viewDidLoad()
-    view.backgroundColor = TiebaChromeTheme.current.background
+    view.backgroundColor = TiebaListAppearance.pageBackground
     setupQueryRow()
     historyView.emptyText = "搜索本吧的帖子"
     setupToolButtons()
@@ -267,7 +270,8 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
     isLoading = true
     if reset {
       hits = []
-      driver.publishTypedRows(fresh: true, makeRows: { [weak self] in self?.makeTypedRows() ?? [] })
+      expandedIds = []
+      publish(fresh: true)
       showState(.loading)
     }
     Task { @MainActor in
@@ -290,11 +294,13 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
         if reset {
           hits = result.hits
         } else {
-          hits.append(contentsOf: result.hits)
+          // 结果按时间排，翻页期间有新帖时会重复一段。
+          let known = Set(hits.map(\.id))
+          hits.append(contentsOf: result.hits.filter { !known.contains($0.id) })
         }
         page = requestPage
         hasMore = result.hasMore
-        driver.publishTypedRows(fresh: true, makeRows: { [weak self] in self?.makeTypedRows() ?? [] })
+        publish(fresh: reset)
         if hits.isEmpty {
           showState(.empty(
             image: "doc.text.magnifyingglass",
@@ -328,12 +334,21 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
 
   // MARK: - 发布行
 
+  /// 与全站搜索、信息流同一套卡片：作者、时间、正文、配图、回复与点赞数。
   private func makeTypedRows() -> [TiebaTypedKindRow] {
-    let colors = TiebaTypedSimpleRowColors.currentTheme()
+    let threadOptions = TiebaTypedFeedRowOptions.current(closeMenuOptions: [], cardContextMenu: false)
+    var replyOptions = threadOptions
+    // 接口不给回复的点赞、回复数，操作栏只会是一排 0。
+    replyOptions.hideActions = true
     return hits.map { hit in
-      var row = hit.row
-      row.colors = colors
-      return .simple(row)
+      .feed(TiebaTypedFeedRowInput(
+        item: hit.item,
+        options: hit.kind == .thread ? threadOptions : replyOptions,
+        expanded: expandedIds.contains(hit.id),
+        timeType: "create",
+        highlightQuery: keyword,
+        flushContent: true
+      ))
     }
   }
 
@@ -341,9 +356,21 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
 
   private func handleEvent(_ event: TiebaKindListEvent) {
     switch event {
-    case .rowTap(let index, _, _):
+    case .rowTap(let index, let region, let actionIndex):
       guard hits.indices.contains(index) else { return }
-      openPost(hits[index])
+      handleTap(hits[index], region: region, actionIndex: actionIndex)
+    case .mediaAction(let index, _, let action, let url, let originURL):
+      guard hits.indices.contains(index) else { return }
+      let source = originURL.flatMap { $0.isEmpty ? nil : $0 } ?? url ?? ""
+      guard !source.isEmpty else { return }
+      if action == "save-image" {
+        TiebaFeedImageActions.save(url: source, forumName: forumName, presenter: self)
+      } else {
+        TiebaFeedImageActions.share(
+          url: source, forumName: forumName, presenter: self,
+          sourceRect: CGRect(x: view.bounds.midX, y: view.bounds.maxY - 40, width: 1, height: 1)
+        )
+      }
     case .reachEnd, .footerTap:
       loadMore()
     case .refreshRequested:
@@ -354,29 +381,86 @@ final class TiebaForumSearchViewController: UIViewController, TiebaNativeScreen 
     }
   }
 
-  /// 带 pid 的结果直达楼中楼；无 pid 退化进主帖。
-  /// 「上一级回复」卡由楼中楼自身的 floorPost 提供（服务端随响应下发），
-  /// 不再需要旧实现的父帖缓存快照。
+  private func handleTap(_ hit: TiebaSearchAPI.PostHit, region: String, actionIndex: Int?) {
+    switch region {
+    case "avatar":
+      guard !hit.item.authorId.isEmpty else { return }
+      TiebaSceneHaptics.fire("press")
+      TiebaNavigator.shared.navigate(.user(uid: hit.item.authorId))
+    case "showMore":
+      guard expandedIds.insert(hit.id).inserted else { return }
+      TiebaSceneHaptics.fire("toggle")
+      publish(fresh: false)
+    case "quote":
+      TiebaSceneHaptics.fire("press")
+      TiebaNavigator.shared.navigate(.thread(id: hit.threadId))
+    case "action" where actionIndex == 1:
+      let url = "https://tieba.baidu.com/p/\(hit.threadId)"
+      let title = hit.item.title
+      TiebaShareSheet.present(text: title.isEmpty ? url : "\(title)\n\(url)", from: self)
+    case "action" where actionIndex == 2:
+      toggleLike(hit)
+    default:
+      openPost(hit)
+    }
+  }
+
+  /// 主题帖直接打开；楼层回复定位到那一楼；楼中楼打开评论详情并定位到那条。
   private func openPost(_ hit: TiebaSearchAPI.PostHit) {
-    guard !hit.threadId.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
-    // 回复命中（type=2）→ 带 pid 直达楼中楼；主贴命中（type=1，pid 只是代表楼）
-    // 必须进帖子页，否则整帖被套进楼中楼的"回复"外壳（用户实证）。
-    if hit.isReply, !hit.postId.isEmpty {
+    switch hit.kind {
+    case .thread:
+      TiebaNavigator.shared.navigate(.thread(id: hit.threadId))
+    case .reply:
+      TiebaNavigator.shared.navigate(
+        .thread(id: hit.threadId, postId: hit.postId.isEmpty ? nil : hit.postId))
+    case .comment:
       TiebaNavigator.shared.navigate(
         .subposts(
-          threadId: hit.threadId,
-          postId: hit.postId,
-          forumId: forumId,
-          floor: hit.floor > 0 ? hit.floor : nil,
-          threadAuthorId: "",
-          forumName: forumName,
-          threadTitle: ""
+          threadId: hit.threadId, postId: hit.postId,
+          // 没有编号时 forumId 存的是吧名（历史记录的键），不能当编号传。
+          forumId: Int64(forumId) == nil ? "" : forumId, floor: nil,
+          threadAuthorId: "", forumName: forumName,
+          threadTitle: hit.item.originThread?.title ?? "", focusId: hit.commentId
         )
       )
+    }
+  }
+
+  private func toggleLike(_ hit: TiebaSearchAPI.PostHit) {
+    guard !TiebaBackgroundSnapshot.shared.bduss.isEmpty else {
+      TiebaNavigator.shared.navigate(.login)
       return
     }
-    TiebaNavigator.shared.navigate(.thread(id: hit.threadId))
+    guard likesInFlight.insert(hit.id).inserted else { return }
+    let next = !hit.item.hasAgree
+    TiebaSceneHaptics.fire("like")
+    applyLike(hit.id, next)
+    Task { @MainActor in
+      defer { likesInFlight.remove(hit.id) }
+      do {
+        try await TiebaThreadActionAPI.setAgree(
+          threadId: hit.threadId, postId: hit.threadId, agree: next)
+        TiebaSceneHaptics.fire("action-success")
+      } catch {
+        // 接口不给「我赞过没有」，点到已赞过的帖子算成功。
+        if let error = error as? TiebaViewModelError, error.message.contains("点过赞") { return }
+        TiebaSceneHaptics.fire("action-fail")
+        applyLike(hit.id, !next)
+        pill.showResult(success: false, text: "点赞失败，请稍后重试")
+      }
+    }
+  }
+
+  private func applyLike(_ id: String, _ liked: Bool) {
+    guard let index = hits.firstIndex(where: { $0.id == id }) else { return }
+    hits[index].item.hasAgree = liked
+    hits[index].item.zanNum = max(0, hits[index].item.zanNum + (liked ? 1 : -1))
+    publish(fresh: false)
+  }
+
+  private func publish(fresh: Bool) {
+    driver.publishTypedRows(fresh: fresh, makeRows: { [weak self] in self?.makeTypedRows() ?? [] })
   }
 }
 

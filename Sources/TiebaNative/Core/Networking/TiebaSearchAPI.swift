@@ -22,11 +22,15 @@ enum TiebaSearchAPI {
   }
 
   struct PostHit: Sendable {
+    enum Kind: Sendable { case thread, reply, comment }
+    var kind = Kind.thread
     var threadId = ""
+    /// 楼层编号（主题帖命中时无意义）。
     var postId = ""
-    var floor = 0
-    var isReply = false
-    var row = TiebaTypedSimpleRow(variant: .message)
+    /// 楼中楼命中时那条回复自己的编号。
+    var commentId = ""
+    var item = TiebaTypedFeedItem()
+    var id: String { "\(threadId)-\(postId)-\(commentId)" }
   }
 
   // MARK: - 输入联想（原 Kotlin searchSuggestionsFlow / /c/s/searchSug cmd=309438）
@@ -206,9 +210,21 @@ enum TiebaSearchAPI {
       var hit = PostHit()
       hit.threadId = threadId
       hit.postId = TiebaSimpleRowParser.string(item["pid"] ?? postInfo?["pid"]) ?? ""
-      hit.floor = Int(TiebaSimpleRowParser.double(item["floor"] ?? postInfo?["floor"]) ?? 0)
-      hit.isReply = (TiebaSimpleRowParser.double(item["floor"] ?? postInfo?["floor"]) ?? 0) > 1
-      hit.row = postRow(item)
+      let mainPost = item["main_post"] as? [String: Any] ?? item["mainPost"] as? [String: Any]
+      let commentId = TiebaSimpleRowParser.string(item["cid"]) ?? ""
+      // 接口不回楼层号：带 post_info 的是楼中楼，只带 main_post 的是楼层回复，都没有的是主题帖。
+      if let postInfo, !commentId.isEmpty, commentId != "0" {
+        hit.kind = .comment
+        hit.commentId = commentId
+        hit.item = replyItem(item, id: hit.id, label: "楼中楼 · 回复", quoted: postInfo, mainPost: mainPost)
+      } else if let mainPost {
+        hit.kind = .reply
+        hit.item = replyItem(item, id: hit.id, label: "原帖 ·", quoted: mainPost, mainPost: mainPost)
+      } else {
+        hit.item = typedThreadItem(item)
+        hit.item.showForumPill = false
+        hit.item.createTime = createTime(item)
+      }
       return hit
     }
     let hasMore = (TiebaSimpleRowParser.double(data["has_more"] ?? data["hasMore"]) ?? 0) == 1
@@ -295,6 +311,40 @@ enum TiebaSearchAPI {
     )
   }
 
+  /// 回复命中：正文是回复本身，下面的引用块给出它回的是哪个帖子、哪一楼。
+  private static func replyItem(
+    _ item: [String: Any], id: String, label: String,
+    quoted: [String: Any], mainPost: [String: Any]?
+  ) -> TiebaTypedFeedItem {
+    var feed = typedThreadItem(item)
+    feed.id = id
+    feed.title = ""
+    feed.showForumPill = false
+    feed.createTime = createTime(item)
+    // 回复自己没有图时，不能拿原帖的图顶上。
+    if array(item["media"]) == nil {
+      feed.mediaList = []
+      feed.isVideo = false
+    }
+    let user = quoted["user"] as? [String: Any] ?? [:]
+    let name = TiebaSimpleRowParser.string(user["show_nickname"]) ?? ""
+    let author = name.isEmpty ? (TiebaSimpleRowParser.string(user["user_name"]) ?? "") : name
+    let replies = TiebaSimpleRowParser.double(mainPost?["post_num"]) ?? 0
+    feed.isShareThread = true
+    feed.originThread = TiebaTypedOriginThread(
+      threadId: feed.threadId,
+      forumName: "\(label) \(author.isEmpty ? "吧友" : author)"
+        + (replies > 0 ? " · 帖子共 \(TiebaForumFormat.count(Int(replies))) 条回复" : ""),
+      title: TiebaSimpleRowParser.string(mainPost?["title"] ?? quoted["title"]) ?? "",
+      contentText: htmlToText(TiebaSimpleRowParser.string(quoted["content"]) ?? "")
+    )
+    return feed
+  }
+
+  private static func createTime(_ item: [String: Any]) -> Double {
+    (TiebaSimpleRowParser.double(item["time"] ?? item["modified_time"]) ?? 0) * 1000
+  }
+
   private static func forumRow(_ item: [String: Any]) -> TiebaTypedSimpleRow {
     let members = TiebaSimpleRowParser.double(
       item["concern_num_ori"] ?? item["concernNumOri"] ?? item["concern_num"]
@@ -364,29 +414,6 @@ enum TiebaSearchAPI {
       titleLineHeight: 21,
       subtitleSize: 13,
       subtitleLineHeight: 18
-    )
-  }
-
-  private static func postRow(_ item: [String: Any]) -> TiebaTypedSimpleRow {
-    let user = item["user"] as? [String: Any] ?? [:]
-    let seconds = TiebaSimpleRowParser.double(item["modified_time"] ?? item["time"]) ?? 0
-    let name = TiebaSimpleRowParser.string(user["user_name"] ?? user["userName"]) ?? ""
-    let nameShow = TiebaSimpleRowParser.string(user["show_nickname"] ?? user["showNickname"]) ?? ""
-    let displayName = nameShow.isEmpty ? name : nameShow
-    return TiebaTypedSimpleRow(
-      variant: .message,
-      name: displayName,
-      content: htmlToText(TiebaSimpleRowParser.string(item["content"]) ?? ""),
-      threadTitle: TiebaSimpleRowParser.string(item["title"]) ?? "",
-      time: seconds > 0 ? TiebaTimeText.relative(ms: seconds * 1000) : "",
-      avatar: TiebaSimpleRowParser.string(user["portrait"]) ?? "",
-      avatarInitial: String(displayName.prefix(1)),
-      marginH: 10,
-      marginV: 6,
-      paddingH: 16,
-      paddingV: 16,
-      radius: 12,
-      borderWidth: 0.5
     )
   }
 

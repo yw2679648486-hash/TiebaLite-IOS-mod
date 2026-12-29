@@ -67,6 +67,9 @@ struct TiebaUnreadLedger: Codable, Equatable, Sendable {
 }
 
 nonisolated enum TiebaUnreadStore {
+  /// 未读数有更新（消息页的分段红点据此刷新）。
+  static let didChange = Notification.Name("tiebalite.unread.didChange")
+
   private static let lock = TiebaMutex<Void>(())
 
   private static func key(_ uid: String) -> String { "tiebalite.native.unread.\(uid)" }
@@ -100,6 +103,7 @@ nonisolated enum TiebaUnreadStore {
     let counts = ledger(uid: uid).unread
     TiebaBackgroundSync.shared.setNotificationCounts(uid: uid, counts)
     showTabBadge(counts.total)
+    NotificationCenter.default.post(name: didChange, object: nil)
     Task { await TiebaNotificationCenter.shared.setBadge(counts.total) }
   }
 

@@ -174,7 +174,9 @@ extension TiebaThreadViewController {
     // [B5] 首屏两段发布（见 scheduleFirstScreenTailAppend）：首次填充整页时第一段只发
     // 「主贴 + 前 4 楼」，骨架据此先撤；其余楼层后台测完后经同页增量入口补齐。
     if fresh { cancelFirstScreenStaging() }
-    let staging = fresh && !hasLandedFirstPage && allSource.count > firstScreenHeadCount
+    // 要定位到某一楼时一次发全量：头批里没有目标，先发头批会误判成「没找到」。
+    let staging = fresh && !hasLandedFirstPage && focusId == nil
+      && allSource.count > firstScreenHeadCount
     if staging { firstScreenStagingActive = true }
     let source = staging ? Array(allSource.prefix(firstScreenHeadCount)) : allSource
     let generation = loadGeneration
@@ -287,6 +289,7 @@ extension TiebaThreadViewController {
       // 否则翻页后工具栏还停在上一个页码。
       self.list.refreshToolbar(index: 0)
       self.revealConfirmedReply()
+      self.revealFocusedReply()
       self.refreshMediaVisibility()
       // [B5] 头批（主贴 + 前 4 楼）已上屏：让帧后把其余楼层经同页增量入口补齐。
       if staging {

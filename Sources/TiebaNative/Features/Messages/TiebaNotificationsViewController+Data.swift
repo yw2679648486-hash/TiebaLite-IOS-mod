@@ -12,6 +12,7 @@ extension TiebaNotificationsViewController {
     stateView.isHidden = loggedIn
     // 分段已进 titleView：未登录时隐藏它（栏中间留空），登录后自动回来。
     segmented.isHidden = !loggedIn
+    updateSegmentDots()
     container.isHidden = !loggedIn
     guard loggedIn else {
       var buttons: [TiebaStateButton] = []
@@ -38,6 +39,14 @@ extension TiebaNotificationsViewController {
     }
     // 登录态会影响右栏（私信入口）→ 让宿主重新落地一次原生屏幕壳。
     (parent as? TiebaRouteHostViewController)?.syncNativeScreenChrome()
+  }
+
+  /// 哪一类有未读，就在哪个分段标题旁点红点。
+  func updateSegmentDots() {
+    let unread = TiebaUnreadStore.ledger(uid: TiebaBackgroundSnapshot.shared.uid).unread
+    segmented.dottedSegments = Set(
+      TiebaMessageTab.allCases.enumerated().filter { unread[$0.element] > 0 }.map(\.offset)
+    )
   }
 
   /// 分页器给回来的是 UIViewController；区分「是不是同一页实例」而不引入强 cast。

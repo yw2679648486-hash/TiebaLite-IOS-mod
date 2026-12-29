@@ -51,6 +51,59 @@ class TiebaPostListPageController: UIViewController {
     }
   }
 
+  /// 进页后要定位到的那条回复（fork 新增）。找到或确认没有后清空。
+  var focusId: String?
+
+  /// 目标不在已发布的行里（被删除、屏蔽，或编号不属于这一页）。
+  func focusedReplyMissing(_ id: String) {
+    pill.showResult(success: false, text: "没找到这条回复，可能已被删除或屏蔽")
+  }
+
+  /// 行落地后定位到目标：居中并闪一下底色。
+  func revealFocusedReply() {
+    guard let id = focusId else { return }
+    focusId = nil
+    guard rowPosts.contains(where: { $0.id == id }) else {
+      focusedReplyMissing(id)
+      return
+    }
+    // 行刚交给列表，等这一轮布局落定再滚。
+    DispatchQueue.main.async { [weak self] in self?.scrollToFocused(id) }
+    // 进页动画期间安全区和页头高度还会变，落定后再核对一次；用户已经在滑就不打扰。
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+      guard let self, let index = self.rowPosts.firstIndex(where: { $0.id == id }) else { return }
+      let collection = self.list.collectionView
+      guard !collection.isTracking, !collection.isDecelerating,
+            !collection.indexPathsForVisibleItems.contains(IndexPath(item: index, section: 0))
+      else { return }
+      self.scrollToFocused(id)
+    }
+  }
+
+  private func scrollToFocused(_ id: String) {
+    guard let index = rowPosts.firstIndex(where: { $0.id == id }) else { return }
+    let collection = list.collectionView
+    guard collection.numberOfSections > 0, index < collection.numberOfItems(inSection: 0) else { return }
+    let path = IndexPath(item: index, section: 0)
+    collection.layoutIfNeeded()
+    collection.scrollToItem(at: path, at: .centeredVertically, animated: false)
+    collection.layoutIfNeeded()
+    if let cell = collection.cellForItem(at: path) { flash(cell) }
+  }
+
+  private func flash(_ cell: UICollectionViewCell) {
+    let highlight = UIView(frame: cell.contentView.bounds)
+    highlight.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    highlight.backgroundColor = TiebaChromeTheme.current.tint.withAlphaComponent(0.16)
+    highlight.isUserInteractionEnabled = false
+    cell.contentView.addSubview(highlight)
+    UIView.animate(withDuration: 0.6, delay: 1, options: [.allowUserInteraction, .curveEaseOut]) {
+      highlight.alpha = 0
+    } completion: { _ in
+      highlight.removeFromSuperview()
+    }
+  }
+
   /// 行页驱动：**页键、宽度闸门、发布序号、回主双守卫都归它**。
   /// 子类只负责「造模型 + 整页测量」（帖子行模型带页级上下文，字典还原不出来）。
   ///

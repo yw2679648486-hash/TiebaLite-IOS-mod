@@ -11,11 +11,12 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   var screenRightBarItems: [UIBarButtonItem]? { openThreadBarItem() }
 
   private let threadId: String
-  private let postId: String
-  private let forumId: String
-  private let threadAuthorId: String
-  private let forumName: String
-  private let threadTitle: String
+  /// 从消息、搜索直达时只知道那条回复自己的编号，以下几项由首包补齐。
+  private var postId: String
+  private var forumId: String
+  private var threadAuthorId: String
+  private var forumName: String
+  private var threadTitle: String
 
   /// 父楼（pbFloor 的 floorPost；旧实现父帖缓存的权威替代）。
   private var floorPost: TiebaThreadPost?
@@ -54,10 +55,6 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
   /// 等下一次 viewDidAppear 再落地。刷新会重建行视图与富文本配色，叠在转场帧上就是
   /// 用户看到的「退出楼中楼时闪一下」；转场期间只允许等动画结束后补。
   private var pendingThemeRepublish = false
-  /// 从帖子页点某条楼中楼进来：首包落地后要定位到的那条。找到或确认没有后清空。
-  private var focusId: String?
-  /// 目标不在首页时最多再往后翻几页去找。
-  private var focusPagesLeft = 8
 
   /// 父楼块固定 chrome：上留白（topInset，默认 0）+ 32pt 计数条 + 1 物理像素分界线。
   /// 数值全部走设计令牌（Space/字阶），空态栅格也收进这里，避免散落魔法数。
@@ -109,8 +106,8 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
     self.threadAuthorId = threadAuthorId
     self.forumName = forumName
     self.threadTitle = threadTitle
-    self.focusId = focusId
     super.init(nibName: nil, bundle: nil)
+    self.focusId = focusId?.isEmpty == false ? focusId : nil
   }
 
   @available(*, unavailable)
@@ -507,7 +504,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       list.endRefreshing()
       return
     }
-    guard !threadId.isEmpty, !postId.isEmpty else {
+    guard !threadId.isEmpty, !postId.isEmpty || focusId != nil else {
       list.endRefreshing()
       showState(.error("缺少帖子或楼层 ID"))
       return
@@ -526,13 +523,15 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
         self.list.endRefreshing()
       }
       do {
-        let page = try await TiebaThreadAPI.floor(
-          threadId: self.threadId,
-          postId: self.postId,
-          forumId: self.forumId,
-          page: 1
-        )
+        let (page, skipsEarlier) = try await self.firstPage()
         self.apply(page, replacing: true, generation: generation)
+        if skipsEarlier, generation == self.loadGeneration {
+          self.pill.show(text: "前面的回复较多未加载，下拉可从头看", progress: nil)
+          Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            self?.pill.hide()
+          }
+        }
         if generation == self.loadGeneration, self.isUserRefresh {
           TiebaSceneHaptics.fire("toggle")
         }
@@ -540,7 +539,9 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
         guard generation == self.loadGeneration else { return }
         if self.rowPosts.isEmpty, self.parentModel == nil {
           self.emptySurface.isHidden = true
-          self.showState(.error(error.localizedDescription))
+          // 只凭回复编号直达时，服务端对已删除的回复一律回「主题不存在」。
+          let isMissing = self.postId.isEmpty && error is TiebaViewModelError
+          self.showState(.error(isMissing ? "没找到这条回复，可能已被删除" : error.localizedDescription))
         } else {
           if self.rowPosts.isEmpty {
             self.showEmptyConversation()
@@ -549,6 +550,31 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
         }
       }
     }
+  }
+
+  /// 有定位目标时直接取它所在的页；目标已不在但知道楼层时，退回这一层的开头。
+  private func firstPage() async throws -> (page: TiebaThreadFloorPage, skipsEarlier: Bool) {
+    if let focusId {
+      do {
+        return try await TiebaThreadAPI.floor(
+          threadId: threadId, postId: postId, forumId: forumId, revealing: focusId)
+      } catch let error as TiebaViewModelError {
+        if postId.isEmpty { throw error }
+      }
+    }
+    let page = try await TiebaThreadAPI.floor(
+      threadId: threadId, postId: postId, forumId: forumId, page: 1)
+    return (page, false)
+  }
+
+  /// 首包补齐直达时缺的楼层、吧和楼主。
+  private func adoptContext(_ page: TiebaThreadFloorPage) {
+    if postId.isEmpty, let floor = page.floorPost { postId = floor.id }
+    guard let info = page.thread else { return }
+    if forumId.isEmpty, info.forumId != "0" { forumId = info.forumId }
+    if forumName.isEmpty { forumName = info.forumName }
+    if threadTitle.isEmpty { threadTitle = info.title }
+    if threadAuthorId.isEmpty, info.authorId != "0" { threadAuthorId = info.authorId }
   }
 
   override func loadMore() {
@@ -582,6 +608,7 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
 
   private func apply(_ page: TiebaThreadFloorPage, replacing: Bool, generation: Int) {
     guard generation == loadGeneration else { return }
+    adoptContext(page)
     if replacing {
       floorPost = page.floorPost ?? floorPost
       subPosts = page.subPosts
@@ -741,46 +768,6 @@ final class TiebaSubpostsViewController: TiebaPostListPageController, TiebaNativ
       self.revealConfirmedReply()
       self.revealFocusedReply()
       self.refreshMediaVisibility()
-    }
-  }
-
-  /// 定位到从帖子页点进来的那条回复：居中并闪一下底色；不在已加载的页里就继续往后翻。
-  private func revealFocusedReply() {
-    guard let id = focusId else { return }
-    guard rowPosts.contains(where: { $0.id == id }) else {
-      if hasMore, focusPagesLeft > 0 {
-        focusPagesLeft -= 1
-        loadMore()
-      } else {
-        focusId = nil
-        pill.showResult(success: false, text: "没找到这条回复，可能已被删除或屏蔽")
-      }
-      return
-    }
-    focusId = nil
-    // 行刚交给列表，等这一轮布局落定再滚；下标在滚动当刻重取。
-    DispatchQueue.main.async { [weak self] in
-      guard let self, let index = self.rowPosts.firstIndex(where: { $0.id == id }) else { return }
-      let collection = self.list.collectionView
-      guard collection.numberOfSections > 0, index < collection.numberOfItems(inSection: 0) else { return }
-      let path = IndexPath(item: index, section: 0)
-      collection.layoutIfNeeded()
-      collection.scrollToItem(at: path, at: .centeredVertically, animated: false)
-      collection.layoutIfNeeded()
-      if let cell = collection.cellForItem(at: path) { self.flash(cell) }
-    }
-  }
-
-  private func flash(_ cell: UICollectionViewCell) {
-    let highlight = UIView(frame: cell.contentView.bounds)
-    highlight.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    highlight.backgroundColor = TiebaChromeTheme.current.tint.withAlphaComponent(0.16)
-    highlight.isUserInteractionEnabled = false
-    cell.contentView.addSubview(highlight)
-    UIView.animate(withDuration: 0.6, delay: 1, options: [.allowUserInteraction, .curveEaseOut]) {
-      highlight.alpha = 0
-    } completion: { _ in
-      highlight.removeFromSuperview()
     }
   }
 

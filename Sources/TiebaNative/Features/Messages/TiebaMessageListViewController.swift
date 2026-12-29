@@ -405,6 +405,16 @@ final class TiebaMessageListViewController: UIViewController {
     }
     guard !item.threadId.isEmpty else { return }
     TiebaSceneHaptics.fire("press")
+    // 楼中楼里的回复 → 评论详情并定位到那条；楼层回复 → 帖子里定位到那一楼。
+    if item.isFloor, !item.postId.isEmpty {
+      TiebaNavigator.shared.navigate(
+        .subposts(
+          threadId: item.threadId, postId: "", forumId: "", floor: nil,
+          threadAuthorId: "", forumName: "", threadTitle: item.threadTitle, focusId: item.postId
+        )
+      )
+      return
+    }
     // postId 空 = 只进主帖（原 ?postId= 查询串的类型化等价）。
     TiebaNavigator.shared.navigate(
       .thread(id: item.threadId, postId: item.postId.isEmpty ? nil : item.postId)

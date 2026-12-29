@@ -96,6 +96,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     self.sort = (fromFavorites && collectDescSort) ? .desc : defaultPostSort
     self.isCollected = fromFavorites
     super.init(nibName: nil, bundle: nil)
+    self.focusId = postId?.isEmpty == false ? postId : nil
   }
 
   @available(*, unavailable)
@@ -232,10 +233,23 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
         self.list.endRefreshing()
       }
       do {
+        if let target = self.postId, !target.isEmpty {
+          let (page, skipsEarlier) = try await TiebaThreadAPI.page(
+            threadId: self.threadId, revealing: target, seeLz: self.seeLz)
+          guard generation == self.loadGeneration else { return }
+          // 只有正序能前后连续地看；之后的刷新从头加载。
+          self.sort = .asc
+          self.apply(page, replacing: true, generation: generation)
+          self.postId = nil
+          if skipsEarlier {
+            TiebaStatusPill.shared.show(message: "已定位到这一楼，下拉可从头看", style: .info)
+          }
+          return
+        }
         let page = try await TiebaThreadAPI.page(
           threadId: self.threadId,
           page: 1,
-          postId: self.postId,
+          postId: nil,
           seeLz: self.seeLz,
           sort: self.sort,
           // 首次进入 / 返回本页：先拿缓存，命中即出内容（SWR 再后台补新）。
@@ -254,6 +268,7 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
         // 落不到被推荐的那一楼。
         if let anchored = self.postId, !anchored.isEmpty {
           self.postId = nil
+          self.focusId = nil
           self.isLoading = false
           self.reload()
           TiebaStatusPill.shared.show(message: "该回复可能已被删除，已打开帖子", style: .info)
@@ -311,6 +326,21 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
   }
 
   override var driverKeyPrefix: String { "thread-\(threadId)" }
+
+  /// 编号不是楼层时，它可能是一条楼中楼：能查到就直接打开评论详情。
+  override func focusedReplyMissing(_ id: String) {
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      let page = try? await TiebaThreadAPI.floor(
+        threadId: self.threadId, postId: "", forumId: "", page: 1, subPostId: id)
+      guard self.view.window != nil else { return }
+      guard let page, let floor = page.floorPost, page.subPosts.contains(where: { $0.id == id }) else {
+        TiebaStatusPill.shared.show(message: "没找到这条回复，可能已被删除或屏蔽", style: .info)
+        return
+      }
+      self.openSubPosts(floor, focusId: id)
+    }
+  }
 
   /// 行模型构建 + 两族度量。
   ///

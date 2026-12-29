@@ -335,7 +335,7 @@ final class TiebaAgreesViewController: UIViewController, TiebaMessagePage {
       icon: "hand.thumbsup.fill",
       isUnread: false,
       iconSize: 13,
-      contentLines: 2,
+      contentLines: TiebaMessageAPI.messageContentLines,
       nameSize: 15,
       nameWeight: 600,
       nameLineHeight: 20,
