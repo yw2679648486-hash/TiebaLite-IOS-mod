@@ -195,7 +195,8 @@ jobs:
           mode=$([ "$CONFIGURATION" = "Release" ] && echo release || echo debug)
           # //:AppStripped = //:App 的 IPA 再剥一遍符号表（体积约 -12%，见 BUILD.bazel 该目标的注释）；
           # dSYM 由 //:App 生成，剥离不改 UUID，崩溃符号化不受影响。
-          bazel build //:AppStripped --config=ci --config="$mode"
+          # 要 dSYM 必须点名 //:App 的 dsyms 输出组，只建 //:AppStripped 时不会落盘。
+          bazel build //:App //:AppStripped --output_groups=+dsyms --config=ci --config="$mode"
 
       - name: Package IPA
         run: |
@@ -236,7 +237,7 @@ jobs:
       - name: Collect dSYM
         run: |
           mkdir -p build/symbols
-          find -L bazel-bin -maxdepth 4 -name "*.dSYM" -prune -exec cp -RL {} build/symbols/ \; || true
+          find bazel-out/ -name "*.dSYM" -not -path "*/sandbox/*" -prune -exec cp -RL {} build/symbols/ \; || true
           ls build/symbols
 
       - name: Upload dSYM
