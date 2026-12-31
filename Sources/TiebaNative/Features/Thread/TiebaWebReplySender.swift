@@ -230,6 +230,10 @@ final class TiebaWebReplySender: NSObject {
           urlString: "https://tieba.baidu.com/", name: name, value: value, domain: ".baidu.com",
           path: "/", secure: true, httpOnly: true, maxAge: 315_360_000, webKit: true)
       }
+      // 贴吧靠这个标记决定给新版还是旧版电脑网页；这里的脚本只认新版。
+      try? await TiebaCookieStore.set(
+        urlString: "https://tieba.baidu.com/", name: "TIEBA_NEW_PC", value: "1", domain: "tieba.baidu.com",
+        path: "/", secure: false, httpOnly: false, maxAge: 86_400, webKit: true)
       self?.cookiesReady = true
     }
     for _ in 0..<30 where !cookiesReady {
