@@ -37,6 +37,14 @@ enum TiebaWebPostScript {
     const wall = captchaPage();
     if (wall) return wall;
     const bar = owner(document.querySelector('.top-bar-wrapper'), 'getMenulist');
+    // 偶尔仍会给旧版网页（右侧有「去新版」），这里的脚本不认旧版，换成新版重开一次。
+    if (!bar && !sessionStorage.tiebaliteNew && [...document.querySelectorAll('a, button, div, span')]
+      .some(e => !e.children.length && e.textContent.trim() === '去新版')) {
+      sessionStorage.tiebaliteNew = '1';
+      document.cookie = 'TIEBA_NEW_PC=1; path=/';
+      location.reload();
+      return { state: 'loading' };
+    }
     const info = bar && bar.frsBottomData;
     // 吧信息到了才知道能不能发，也用来确认没有打开别的吧。
     if (!info || !info.fid) return { state: 'loading' };

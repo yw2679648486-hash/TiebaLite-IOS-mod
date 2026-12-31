@@ -160,7 +160,10 @@ enum TiebaWebReplyScript {
       }
       for (const key in pin) box.style.setProperty(key, pin[key], 'important');
     }
-    return captcha(box);
+    // 钉住以后按排版位置报坐标：放大期间视口换算会在两个值之间来回跳。
+    let x = 0, y = 0;
+    for (let e = box; e; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; }
+    return { state: 'captcha', rect: [x, y, box.offsetWidth, box.offsetHeight] };
   };
 
   const status = () => {
