@@ -28,10 +28,10 @@ extension TiebaUserProfileViewController {
       if uid != TiebaBackgroundSnapshot.shared.uid, activeTab == "replies" { activeTab = "threads" }
       // 资料卡与第一页列表**并发**（原来 profile → userpost 串两个 RTT，首屏白等
       // 一个来回）。两边都回来后各走各的落地：列表落地在 loadList 里。
-      async let profileTask = TiebaProfileAPI.profile(uid: uid)
-      async let listTask: Void = loadList(reset: true)
+      // 不用 async let，原因见 TiebaThreadAPI.page(threadId:revealing:seeLz:)。
+      let listTask = Task { await loadList(reset: true) }
       do {
-        let result = try await profileTask
+        let result = try await TiebaProfileAPI.profile(uid: uid)
         detail = result
         isFollowing = result.isConcerned
         isOwn = result.uid == TiebaBackgroundSnapshot.shared.uid
@@ -48,7 +48,7 @@ extension TiebaUserProfileViewController {
         loadForumCardIfNeeded()
         // 标题来自资料卡（路由表标题为空），到数据后让壳重刷一次。
         (parent as? TiebaRouteHostViewController)?.syncNativeScreenChrome()
-        await listTask
+        await listTask.value
         if isUserRefresh { TiebaSceneHaptics.fire("toggle") }
       } catch {
         if detail == nil {
@@ -56,6 +56,7 @@ extension TiebaUserProfileViewController {
         } else {
           TiebaStatusPill.shared.show(message: "主页信息刷新失败", style: .error)
         }
+        await listTask.value
       }
     }
   }

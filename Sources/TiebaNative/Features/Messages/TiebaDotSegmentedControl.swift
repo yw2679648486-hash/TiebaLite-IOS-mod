@@ -24,6 +24,8 @@ final class TiebaDotSegmentedControl: UISegmentedControl {
       dot.backgroundColor = .systemRed
       dot.layer.cornerRadius = Self.dotSide / 2
       dot.isUserInteractionEnabled = false
+      // 用图层顺序保持在最上面。布局里反复调整子视图顺序会让系统再次布局。
+      dot.layer.zPosition = 1
       addSubview(dot)
       dots.append(dot)
     }
@@ -43,7 +45,6 @@ final class TiebaDotSegmentedControl: UISegmentedControl {
         x: CGFloat(index) * width + x, y: max(bounds.midY - 13, 2),
         width: Self.dotSide, height: Self.dotSide
       )
-      bringSubviewToFront(dot)
     }
   }
 }

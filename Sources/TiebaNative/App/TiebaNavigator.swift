@@ -369,6 +369,7 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
     if sig == lastPushSignature, now - lastPushAt < 0.45 { return }
     lastPushSignature = sig
     lastPushAt = now
+    TiebaDiagnostics.page(route)
 
     let isPad = tabBar?.traitCollection.userInterfaceIdiom == .pad
     // 二级页压到哪条栈：iPad 压每 tab 独立栈（侧边栏布局，压栈只换内容区）；
@@ -456,6 +457,7 @@ public final class TiebaNavigator: NSObject, @unchecked Sendable {
 
   public func selectTab(_ index: Int) {
     guard let tabBar, index >= 0, index < TiebaRouteTable.tabNames.count else { return }
+    TiebaDiagnostics.page(TiebaRouteTable.tabNames[index])
     // 每个 tab 一条自己的栈 ⇒ 切 tab 只换选中的那条，各 tab 保留自己的去处。
     // （单栈时代这里要 pop 回根，否则会停在别的 tab 压出来的页上；分栈后那个
     // 问题不存在了，这也就成了 iPad 的常规交互。）

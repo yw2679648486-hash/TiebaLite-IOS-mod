@@ -527,11 +527,21 @@ enum TiebaThreadAPI {
   static func page(
     threadId: String, revealing postId: String, seeLz: Bool
   ) async throws -> (page: TiebaThreadPage, skipsEarlier: Bool) {
-    async let first = Self.page(
-      threadId: threadId, page: 1, postId: nil, seeLz: seeLz, sort: .asc, preferCache: false)
-    let anchored = try await Self.page(
-      threadId: threadId, page: 1, postId: postId, seeLz: seeLz, sort: .asc, preferCache: false)
-    let head = try await first
+    // 不用 async let：Xcode 26.3 的正式版编译会把它的内存释放顺序排错，运行时直接中止
+    //（swiftlang/swift#81771，v3.11 点「收到的赞」闪退）。
+    let first = Task {
+      try await Self.page(
+        threadId: threadId, page: 1, postId: nil, seeLz: seeLz, sort: .asc, preferCache: false)
+    }
+    let anchored: TiebaThreadPage
+    do {
+      anchored = try await Self.page(
+        threadId: threadId, page: 1, postId: postId, seeLz: seeLz, sort: .asc, preferCache: false)
+    } catch {
+      first.cancel()
+      throw error
+    }
+    let head = try await first.value
     let target = max(anchored.current, 1)
     let skipsEarlier = target > 6
     let numbers = target == 1 ? [] : Array((skipsEarlier ? target - 1 : 2)...target)

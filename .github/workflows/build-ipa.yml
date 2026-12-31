@@ -232,6 +232,20 @@ jobs:
           path: build/${{ env.IPA_NAME }}
           if-no-files-found: error
 
+      # 用户导出的闪退记录只有地址，靠这份符号文件对回源码行。
+      - name: Collect dSYM
+        run: |
+          mkdir -p build/symbols
+          find -L bazel-bin -maxdepth 4 -name "*.dSYM" -prune -exec cp -RL {} build/symbols/ \; || true
+          ls build/symbols
+
+      - name: Upload dSYM
+        uses: actions/upload-artifact@v4
+        with:
+          name: symbols
+          path: build/symbols
+          if-no-files-found: warn
+
   # 构建产物出来后发 Release，挂上那一个 IPA。
   # 只在"手动触发且填了 tag_name"或"push 了 v* tag"时执行。
   release:

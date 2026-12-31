@@ -36,6 +36,8 @@ public final class TiebaAppBootstrap {
   /// BGTask 的 launch handler 必须在启动结束前注册；UNUserNotificationCenter 的
   /// delegate 必须早于 scene 回调（冷启动点通知的响应只在 launch 阶段可达）。
   public func installLaunchHandlers() {
+    // 放在最前：后面任何一步崩溃都要留下记录。
+    TiebaDiagnostics.install()
     // 侧载覆盖安装后的数据库升级必须与首帧/登录态读取解耦：这里只调度，
     // 迁移在 utility 队列完成；页面缓存表迁移好之前自动 miss，关注列表等
     // 登录态数据继续从旧 KV 表读取，不等备份/DDL。
@@ -68,6 +70,7 @@ public final class TiebaAppBootstrap {
     guard !started else { return }
     started = true
     self.window = window
+    TiebaDiagnostics.beginForegroundSession()
 
     // 顶栏 chrome / chrome 触觉的安装（swizzle 钩子，必须早于首帧）。
     TiebaChrome.installNavBarChromeHooks()
@@ -94,6 +97,8 @@ public final class TiebaAppBootstrap {
         TiebaBackgroundSnapshot.shared.load()
         // 主题/偏好：SQLite 点查（此时库已预热，不再触发开库）。必须早于深链压栈。
         self.applyBootPreferences()
+        TiebaDiagnostics.log("启动：偏好和登录态已就绪")
+        self.reportPreviousCrash()
         #if DEBUG
         self.applyLaunchRouteIfNeeded()
         #endif
@@ -138,6 +143,7 @@ public final class TiebaAppBootstrap {
   /// ⚠️ 这里**只做准备、不刷新数据**：列表的新数据一律由用户显式动作拉
   /// （下拉刷新 / 底栏重选 / 错误页重试），别在 scene 回调里长刷新路径。
   public func sceneDidBecomeActive() {
+    TiebaDiagnostics.setForeground(true)
     if TiebaPreferences.bool("hapticFeedback", default: true) { TiebaSceneHaptics.warmUp() }
     // 系统分享面板的首次构建要等系统查分享扩展（见 TiebaShareSheet.prewarm）：
     // 回前台先付掉，别让它落在用户点分享那一刻。延迟 1s = 让前台转场先跑完
@@ -151,6 +157,7 @@ public final class TiebaAppBootstrap {
 
   /// 进后台：触觉引擎销毁省电。
   public func sceneDidEnterBackground() {
+    TiebaDiagnostics.didEnterBackground()
     TiebaSceneHaptics.shutdown()
   }
 
@@ -272,6 +279,14 @@ public final class TiebaAppBootstrap {
     }
   }
 
+  /// 上次闪退留下了记录时提示一次去哪里导出。
+  private func reportPreviousCrash() {
+    guard TiebaDiagnostics.hasNewCrash else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+      TiebaStatusPill.shared.show(message: "上次闪退已记录，可在「我的 → 关于」导出", style: .info)
+    }
+  }
+
   // MARK: - 延迟启动项（首帧后、协作线程池）
 
   /// nonisolated static：@MainActor 类的实例方法默认继承主 actor，这些
@@ -299,6 +314,7 @@ public final class TiebaAppBootstrap {
       TiebaForegroundNotifier.shared.start()
     }
     await MainActor.run { TiebaAppBootstrap.shared.maybeAutoCheckUpdate() }
+    TiebaDiagnostics.log("启动：后台准备完成")
   }
 
   /// 缓存定期自动清理（设置可选 1/3/7/15/30 天，0 = 关闭）。

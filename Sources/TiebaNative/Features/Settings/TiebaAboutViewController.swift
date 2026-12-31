@@ -55,6 +55,11 @@ final class TiebaAboutViewController: UIViewController {
     view.backgroundColor = .systemGroupedBackground
     form.translatesAutoresizingMaskIntoConstraints = false
     form.onRowPress = { [weak self] id in self?.handleRowPress(id) }
+    form.onConfirm = { [weak self] id in
+      guard id == "clearDiagnostics" else { return }
+      TiebaDiagnostics.clear()
+      self?.reloadSections()
+    }
     view.addSubview(form)
     NSLayoutConstraint.activate([
       form.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -189,6 +194,17 @@ final class TiebaAboutViewController: UIViewController {
         rows: updateRows
       ),
       TiebaFormSection(
+        title: "诊断",
+        footer: "闪退、卡顿、页面和接口耗时只记在本机，不含账号和帖子内容（会带帖子编号）。遇到问题时导出发给开发者。",
+        rows: [
+          TiebaFormRow(id: "diagnostics", kind: .text, title: TiebaDiagnostics.summary(), textStyle: "footnote"),
+          TiebaFormRow(id: "exportDiagnostics", kind: .button, title: "导出诊断记录", icon: "square.and.arrow.up"),
+          TiebaFormRow(
+            id: "clearDiagnostics", kind: .confirm, title: "清除诊断记录", icon: "trash", destructive: true,
+            confirmTitle: "清除诊断记录", confirmMessage: "已保存的闪退和卡顿记录会被删除。", confirmLabel: "清除"),
+        ]
+      ),
+      TiebaFormSection(
         title: "仓库与致谢",
         footer: Self.reposFooter,
         rows: repoButtons.map { item in
@@ -213,6 +229,9 @@ final class TiebaAboutViewController: UIViewController {
       TiebaSceneHaptics.fire("press")
       // 原：openRelease(release?.url || RELEASES_PAGE_URL)，强制系统浏览器。
       TiebaLinkOpener.openExternal(service.release?.url ?? TiebaReleaseAPI.releasesPage)
+    case "exportDiagnostics":
+      TiebaSceneHaptics.fire("press")
+      exportDiagnostics()
     case "repoApp":
       openRepo(Self.repoApp)
     case "repoKotlinFork":
@@ -235,6 +254,18 @@ final class TiebaAboutViewController: UIViewController {
     Task { @MainActor in
       await service.check()
       presentResultDialog()
+    }
+  }
+
+  private func exportDiagnostics() {
+    Task { @MainActor in
+      guard let url = await TiebaDiagnostics.export() else {
+        TiebaStatusPill.shared.show(message: "导出失败，请重试", style: .error)
+        return
+      }
+      TiebaShareSheet.present(fileURL: url, dialogTitle: "诊断记录", from: self) {
+        try? FileManager.default.removeItem(at: url)
+      }
     }
   }
 

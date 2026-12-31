@@ -315,7 +315,21 @@ final class TiebaHttpClient: @unchecked Sendable {
 
   // MARK: - 发送核心
 
-  private func perform(_ originalRequest: URLRequest) async throws -> TiebaHttpTransportResponse {
+  /// 只加一层计时：次数、耗时、失败和流量进诊断统计，不记参数和内容。
+  private func perform(_ request: URLRequest) async throws -> TiebaHttpTransportResponse {
+    let path = request.url?.path ?? ""
+    let startedAt = DispatchTime.now().uptimeNanoseconds
+    do {
+      let response = try await performRequest(request)
+      TiebaDiagnostics.request(path: path, startedAt: startedAt, bytes: response.data.count, error: nil)
+      return response
+    } catch {
+      TiebaDiagnostics.request(path: path, startedAt: startedAt, bytes: 0, error: error)
+      throw error
+    }
+  }
+
+  private func performRequest(_ originalRequest: URLRequest) async throws -> TiebaHttpTransportResponse {
     var request = originalRequest
     // API 层用私有头传业务语义合并键（如 page|forumId|pn）；它是本进程内部约定，
     // 服务端不该看到，发送前剔除。

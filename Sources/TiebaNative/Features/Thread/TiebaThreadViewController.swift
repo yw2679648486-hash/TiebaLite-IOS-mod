@@ -333,6 +333,10 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
       guard let self else { return }
       let page = try? await TiebaThreadAPI.floor(
         threadId: self.threadId, postId: "", forumId: "", page: 1, subPostId: id)
+      // 本页的进场动画还没走完时不能再压一屏。
+      for _ in 0..<10 where self.transitionCoordinator != nil {
+        try? await Task.sleep(nanoseconds: 100_000_000)
+      }
       guard self.view.window != nil else { return }
       guard let page, let floor = page.floorPost, page.subPosts.contains(where: { $0.id == id }) else {
         TiebaStatusPill.shared.show(message: "没找到这条回复，可能已被删除或屏蔽", style: .info)
