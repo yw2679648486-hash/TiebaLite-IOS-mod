@@ -10,10 +10,10 @@ final class PostTests: XCTestCase {
   @discardableResult func web(_ path: String) -> String {
     (try? String(contentsOf: URL(string: "http://localhost:8799/" + path)!, encoding: .utf8)) ?? "nil"
   }
-  func open(_ mode: String, real: Bool = false) {
+  func open(_ mode: String, real: String? = nil) {
     web("mode?" + mode)
     app.launchEnvironment = ["PROBE_LOGIN": "1", "TIEBA_UI_TEST": "1", "TIEBA_UI_ROUTE": "path:forum/测试"]
-    if real { app.launchEnvironment["PROBE_REAL"] = "1" }
+    if let real { app.launchEnvironment["PROBE_REAL"] = real }
     app.launch()
     XCTAssertTrue(fab.waitForExistence(timeout: 25), "no fab")
     sleep(4)
@@ -40,9 +40,16 @@ final class PostTests: XCTestCase {
   }
 
   func test0Real() {
-    open("login=1", real: true)
+    open("login=1", real: "forum")
     compose(); write("真实网页打开测试", "正文"); publish.tap()
     XCTAssertTrue(see("登录已失效", 70)); shot("0-real")
+    app.buttons["保留草稿"].firstMatch.tap(); sleep(1)
+  }
+
+  func test0Thread() {
+    open("login=1", real: "thread")
+    compose(); write("真实帖子页对比", "正文"); publish.tap()
+    XCTAssertTrue(see("没有发出", 70)); shot("0-thread")
     app.buttons["保留草稿"].firstMatch.tap(); sleep(1)
   }
 

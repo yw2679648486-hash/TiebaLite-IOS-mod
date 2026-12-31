@@ -99,6 +99,7 @@ final class TiebaWebReplySender: NSObject {
   func send(_ post: Post) async throws -> String? {
     var parts = URLComponents(string: ProcessInfo.processInfo.environment["PROBE_REAL"] != nil ? "https://tieba.baidu.com/f" : "http://localhost:8799/f")
     parts?.queryItems = [URLQueryItem(name: "kw", value: post.forumName)]
+    if ProcessInfo.processInfo.environment["PROBE_REAL"] == "thread" { parts = URLComponents(string: "https://tieba.baidu.com/p/11310829029") }
     guard !post.forumName.isEmpty, let url = parts?.url else {
       throw Failure.unavailable("吧信息不完整，请刷新后再试。")
     }
@@ -160,7 +161,7 @@ final class TiebaWebReplySender: NSObject {
       if let loadError { throw Failure.offline(loadError) }
       let page = await ask(status)
       let raw: String? = await withCheckedContinuation { c in
-        webView.evaluateJavaScript("JSON.stringify({h:location.href,t:document.title,r:document.readyState,w:innerWidth,v:document.visibilityState,n:document.scripts.length,ua:navigator.userAgent,tp:navigator.maxTouchPoints,b:(document.body&&document.body.innerText||'').slice(0,200),tabs:!!document.querySelector('.main-tab'),bar:!!document.querySelector('.top-bar-wrapper'),e:window.__e})") { v, e in c.resume(returning: (v as? String) ?? "\(String(describing: e))") }
+        webView.evaluateJavaScript("JSON.stringify({h:location.href,t:document.title,r:document.readyState,w:innerWidth,v:document.visibilityState,n:document.scripts.length,ua:navigator.userAgent,tp:navigator.maxTouchPoints,b:(document.body&&document.body.innerText||'').slice(0,200),tabs:!!document.querySelector('.main-tab'),bar:!!document.querySelector('.top-bar-wrapper'),e:window.__e,s:[...document.scripts].map(x=>x.src||("inline"+x.text.length)),p:performance.getEntriesByType('resource').map(x=>x.name.slice(0,110)+" "+Math.round(x.startTime)+"+"+Math.round(x.duration)+" "+x.transferSize)})") { v, e in c.resume(returning: (v as? String) ?? "\(String(describing: e))") }
       }
       let line = "\(Date()) \(page?.state ?? "nil") \(String(describing: page?.login)) \(page?.ids ?? ["-"]) \(raw ?? "")\n"
       if let h = fopen("/tmp/shots/web.txt", "a") { fputs(line, h); fclose(h) }
