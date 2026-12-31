@@ -126,9 +126,41 @@ enum TiebaWebReplyScript {
     }).pop());
   };
   // 点了发布以后，网页内弹出的验证。通过后网页会自己接着提交。
+  // 验证组件的类名是随机的，只能按「挂在 body 下、悬浮、不占满屏幕、写着验证」来认；含编辑器的是贴吧自己的窗口。
+  const captchaBox = () => {
+    const pinned = document.querySelector('[data-tiebalite-captcha]');
+    if (visible(pinned)) return pinned;
+    for (const root of [...document.body.children].reverse()) {
+      if (root.id === 'app' || root.querySelector('[contenteditable], textarea, .publisher-warp, .pc-reply-box')) continue;
+      if (!(root.textContent || '').includes('验证')) continue;
+      const box = [root, ...root.querySelectorAll('div')].find(e => {
+        if (getComputedStyle(e).position !== 'fixed' || !visible(e)) return false;
+        const r = e.getBoundingClientRect();
+        const text = e.innerText || '';
+        return r.width >= 200 && r.width <= 640 && r.height >= 30 && text.includes('验证')
+          && (/反馈|刷新|开始|拖动|滑/.test(text) || !!e.querySelector('canvas, img'));
+      });
+      if (box) return box;
+    }
+    return null;
+  };
   const captchaPopup = () => {
-    const box = [...document.querySelectorAll('.bioc_popup_wrap .bioc_box_wrap')].filter(visible).pop();
-    return box ? captcha(box) : null;
+    const box = captchaBox();
+    if (!box) return null;
+    // 它原本固定在屏幕中央，放大时会跟着视口跑，对不准。改成钉在页面当前位置，四周用白色盖住网页。
+    if (!box.dataset.tiebaliteCaptcha) {
+      box.dataset.tiebaliteCaptcha = '1';
+      const view = window.visualViewport;
+      const pin = {
+        position: 'absolute', left: '40px', top: Math.round((view ? view.pageTop : scrollY) + 40) + 'px',
+        right: 'auto', bottom: 'auto', margin: '0', transform: 'none', background: '#fff', 'box-shadow': '0 0 0 6000px #fff',
+      };
+      for (let e = box.parentElement; e && e !== document.body; e = e.parentElement) {
+        e.style.setProperty('position', 'static', 'important');
+      }
+      for (const key in pin) box.style.setProperty(key, pin[key], 'important');
+    }
+    return captcha(box);
   };
 
   const status = () => {
