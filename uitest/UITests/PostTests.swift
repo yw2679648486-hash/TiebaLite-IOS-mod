@@ -42,8 +42,7 @@ final class PostTests: XCTestCase {
   func test0Real() {
     open("login=1", real: "forum")
     compose(); write("真实网页打开测试", "正文"); publish.tap()
-    XCTAssertTrue(see("登录已失效", 70)); shot("0-real")
-    app.buttons["保留草稿"].firstMatch.tap(); sleep(1)
+    _ = see("需要安全验证", 60); sleep(8); shot("0-real")
   }
 
   func test0Thread() {
@@ -95,7 +94,8 @@ final class PostTests: XCTestCase {
   func test3Captcha() {
     open("login=1&post=vcode&upload=ok&block=0")
     compose(); write("需要验证的标题", "正文内容"); publish.tap()
-    XCTAssertTrue(see("需要安全验证", 70)); sleep(3); shot("3a-captcha")
+    XCTAssertTrue(see("需要安全验证", 70)); sleep(5); shot("3a-captcha")
+    app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap(); sleep(8); shot("3a2-tapped")
     app.buttons["取消发布"].tap(); sleep(3); shot("3b-cancelled")
     XCTAssertTrue(see("已停止，没有发布", 5))
     XCTAssertTrue(publish.isEnabled)

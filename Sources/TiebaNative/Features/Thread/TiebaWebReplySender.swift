@@ -54,6 +54,7 @@ final class TiebaWebReplySender: NSObject {
 
   private var loadError: String?
   private var captchaRect: [Double] = []
+  private var captchaTries = 0
   private var cookiesReady = false
 
   override init() {
@@ -61,6 +62,7 @@ final class TiebaWebReplySender: NSObject {
     configuration.websiteDataStore = .default()
     configuration.mediaTypesRequiringUserActionForPlayback = .all
     configuration.defaultWebpagePreferences.preferredContentMode = .desktop
+    configuration.ignoresViewportScaleLimits = true
     configuration.userContentController.addUserScript(WKUserScript(source: """
       window.__e = [];
       const note = m => window.__e.push(String(m).slice(0, 300));
@@ -235,14 +237,28 @@ final class TiebaWebReplySender: NSObject {
     }
   }
 
-  /// 电脑版验证页很大，只把验证那一块放大到弹窗里。位置没变就不动，以免打断拖动。
+  /// 电脑版验证页很大，只把验证那一块放大到弹窗里。已经对准就不动，以免打断拖动。
   private func focusCaptcha(_ rect: [Double]?) {
-    guard let rect, rect.count == 4, rect[2] > 0, rect[3] > 0,
-          captchaRect.isEmpty || zip(rect, captchaRect).contains(where: { abs($0 - $1) > 6 }) else { return }
+    guard let rect, rect.count == 4, rect[2] > 0, rect[3] > 0 else { return }
+    let resized = captchaRect.isEmpty || zip(rect, captchaRect).suffix(2).contains { abs($0 - $1) > 6 }
+    if resized { captchaTries = 0 }
     captchaRect = rect
+    let scroll = webView.scrollView
     let area = CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]).insetBy(dx: -8, dy: -8)
-    webView.scrollView.zoom(to: area, animated: false)
-    webView.scrollView.isScrollEnabled = false
+    let size = scroll.bounds.size
+    let scale = max(scroll.zoomScale, 0.01)
+    let fit = min(size.width / area.width, size.height / area.height, scroll.maximumZoomScale)
+    let shown = CGRect(
+      x: scroll.contentOffset.x / scale, y: scroll.contentOffset.y / scale,
+      width: size.width / scale, height: size.height / scale)
+    let aimed = abs(scale / fit - 1) < 0.08 && shown.insetBy(dx: -12, dy: -12).contains(area)
+    // 弹窗刚出现时网页还在按新大小重排，第一次放大会被冲掉，所以每次轮询都核对，但次数有限。
+    guard resized || (!aimed && captchaTries < 6) else { return }
+    captchaTries += 1
+    if let h = fopen("/tmp/shots/zoom.txt", "a") { fputs("\(Date()) rect \(rect) size \(size) scale \(scale) fit \(fit) max \(scroll.maximumZoomScale) offset \(scroll.contentOffset) try \(captchaTries)\n", h); fclose(h) }
+    scroll.isScrollEnabled = true
+    scroll.zoom(to: area, animated: false)
+    scroll.isScrollEnabled = false
   }
 
   // MARK: - 填写

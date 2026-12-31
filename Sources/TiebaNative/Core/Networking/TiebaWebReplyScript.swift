@@ -110,7 +110,11 @@ enum TiebaWebReplyScript {
   const captcha = box => {
     if (!box) return { state: 'captcha' };
     const r = box.getBoundingClientRect();
-    return { state: 'captcha', rect: [r.left + scrollX, r.top + scrollY, r.width, r.height] };
+    // 放大以后 scrollX 不一定等于布局视口的位置，用 visualViewport 换算。
+    const view = window.visualViewport;
+    const x = view ? view.pageLeft - view.offsetLeft : scrollX;
+    const y = view ? view.pageTop - view.offsetTop : scrollY;
+    return { state: 'captcha', rect: [r.left + x, r.top + y, r.width, r.height] };
   };
   // 打开网页时的整页验证。
   const captchaPage = () => {
