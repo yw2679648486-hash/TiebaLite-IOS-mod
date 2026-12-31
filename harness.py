@@ -38,10 +38,14 @@ class H(http.server.BaseHTTPRequestHandler):
     def go(s):
         u=urllib.parse.urlparse(s.path); q=dict(urllib.parse.parse_qsl(u.query))
         body=s.rfile.read(int(s.headers.get('Content-Length') or 0))
-        if u.path=='/mode': MODE.update(q); posts[:]=[0]; return s.out(json.dumps(MODE).encode(),'application/json')
+        if u.path=='/mode': MODE.update({'hang':'0','hung':0}); MODE.update(q); posts[:]=[0]; return s.out(json.dumps(MODE).encode(),'application/json')
         if u.path=='/scripts.json': return s.out(open('scripts.json','rb').read(),'application/json')
         if u.path=='/count': return s.out(str(posts[0]).encode(),'text/plain')
-        if u.path in('/','/f') or u.path.startswith('/p/'): return s.out(HTML.encode(),'text/html; charset=utf-8')
+        if u.path=='/hang.js':
+            MODE['hung']=MODE.get('hung',0)+1
+            if MODE['hung']<=int(MODE.get('hang','0')): time.sleep(120)
+            return s.out(b'','text/javascript')
+        if u.path in('/','/f') or u.path.startswith('/p/'): return s.out((HTML.replace('<div id="app">','<script src="/hang.js"></script><div id="app">') if MODE.get('hang','0')!='0' else HTML).encode(),'text/html; charset=utf-8')
         LOG.write(f'{s.command} {s.path[:160]} {len(body)}\n')
         s.out(json.dumps(api(u.path,q,body),ensure_ascii=False).encode(),'application/json')
     do_GET=do_POST=do_OPTIONS=go

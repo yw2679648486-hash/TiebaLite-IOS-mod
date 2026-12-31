@@ -116,6 +116,15 @@ final class PostTests: XCTestCase {
     XCTAssertEqual(web("count"), "0")
   }
 
+  func test7HangThenReload() {
+    open("login=1&post=ok&upload=ok&block=0&hang=2")
+    compose(); write("脚本卡住后重试", "正文内容"); publish.tap()
+    sleep(13); shot("7a-retry")
+    let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: titleField)
+    wait(for: [gone], timeout: 60); shot("7b-done")
+    XCTAssertEqual(web("count"), "1")
+  }
+
   func test6StopBeforePublish() {
     open("login=1&post=ok&upload=ok&block=0")
     compose(); write("中途停止的标题", "正文内容"); publish.tap()

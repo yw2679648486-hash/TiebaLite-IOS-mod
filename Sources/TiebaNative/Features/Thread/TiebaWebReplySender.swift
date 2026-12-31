@@ -156,6 +156,9 @@ final class TiebaWebReplySender: NSObject {
     var loggedOut: Date?
     var loggedIn: Date?
     var verifying = false
+    var progress = 0.0
+    var moved = Date()
+    var reloads = 0
     while true {
       try await Task.sleep(for: .milliseconds(400))
       if let loadError { throw Failure.offline(loadError) }
@@ -169,6 +172,7 @@ final class TiebaWebReplySender: NSObject {
       case "captcha":
         // 用户操作期间不计时，关闭弹窗即取消。
         deadline = Date().addingTimeInterval(45)
+        moved = Date()
         if !verifying {
           verifying = true
           captchaRect = []
@@ -198,7 +202,18 @@ final class TiebaWebReplySender: NSObject {
           loggedOut = Date()
         }
       default:
-        break
+        // 贴吧的脚本服务器从海外连接时偶尔会卡住，整页就一直空白。
+        // 这一步还没填写任何内容，10 秒没有进展就重新打开，已下载的部分走缓存。
+        if webView.estimatedProgress != progress {
+          progress = webView.estimatedProgress
+          moved = Date()
+        } else if Date().timeIntervalSince(moved) > 10, reloads < 3 {
+          reloads += 1
+          moved = Date()
+          onProgress?("连接较慢，正在重试…")
+          webView.stopLoading()
+          webView.load(URLRequest(url: url))
+        }
       }
       if Date() > deadline { throw Failure.unavailable("贴吧网页没有正常打开。") }
     }
