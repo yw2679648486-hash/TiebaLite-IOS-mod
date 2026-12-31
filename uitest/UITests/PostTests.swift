@@ -10,9 +10,10 @@ final class PostTests: XCTestCase {
   @discardableResult func web(_ path: String) -> String {
     (try? String(contentsOf: URL(string: "http://localhost:8799/" + path)!, encoding: .utf8)) ?? "nil"
   }
-  func open(_ mode: String) {
+  func open(_ mode: String, real: Bool = false) {
     web("mode?" + mode)
     app.launchEnvironment = ["PROBE_LOGIN": "1", "TIEBA_UI_TEST": "1", "TIEBA_UI_ROUTE": "path:forum/测试"]
+    if real { app.launchEnvironment["PROBE_REAL"] = "1" }
     app.launch()
     XCTAssertTrue(fab.waitForExistence(timeout: 25), "no fab")
     sleep(4)
@@ -38,6 +39,13 @@ final class PostTests: XCTestCase {
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.waitForExistence(timeout: seconds)
   }
 
+  func test0Real() {
+    open("login=1", real: true)
+    compose(); write("真实网页打开测试", "正文"); publish.tap()
+    XCTAssertTrue(see("登录已失效", 70)); shot("0-real")
+    app.buttons["保留草稿"].firstMatch.tap(); sleep(1)
+  }
+
   func test1Success() {
     open("login=1&post=ok&upload=ok&block=0")
     shot("1a-forum")
@@ -52,9 +60,10 @@ final class PostTests: XCTestCase {
     XCTAssertTrue(app.buttons["分区：求助"].firstMatch.exists)
     app.buttons["图片"].firstMatch.tap(); sleep(5); shot("1e-picker")
     let photo = app.scrollViews.images.matching(NSPredicate(format: "label CONTAINS '照片' OR label CONTAINS 'Photo'")).firstMatch
-    if photo.waitForExistence(timeout: 6) { photo.tap() } else { app.coordinate(withNormalizedOffset: .init(dx: 0.16, dy: 0.5)).tap() }
+    if photo.waitForExistence(timeout: 6) { photo.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap() } else { app.coordinate(withNormalizedOffset: .init(dx: 0.16, dy: 0.5)).tap() }
     sleep(1); shot("1f-picked")
     for name in ["添加", "Add", "完成", "Done"] where app.buttons[name].exists { app.buttons[name].firstMatch.tap(); break }
+    sleep(1); if !titleField.isHittable { app.coordinate(withNormalizedOffset: .init(dx: 0.91, dy: 0.075)).tap() }
     sleep(4); shot("1g-ready")
     XCTAssertTrue(app.buttons["移除图片"].firstMatch.exists, "no image")
     publish.tap(); sleep(2); shot("1h-sending")

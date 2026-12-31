@@ -571,7 +571,7 @@ extension TiebaForumViewController {
     let plates = boards.map(TiebaThreadComposerViewController.plate(of:))
     TiebaThreadComposerViewController.present(
       target: .init(
-        forumId: "35", forumName: forumName,
+        forumId: ProcessInfo.processInfo.environment["PROBE_REAL"] != nil ? (card?.forumId ?? "") : "35", forumName: forumName,
         plates: ["闲聊", "求助"],
         plate: plates.indices.contains(currentTab) ? plates[currentTab] : nil),
       from: presenterViewController

@@ -61,6 +61,13 @@ final class TiebaWebReplySender: NSObject {
     configuration.websiteDataStore = .default()
     configuration.mediaTypesRequiringUserActionForPlayback = .all
     configuration.defaultWebpagePreferences.preferredContentMode = .desktop
+    configuration.userContentController.addUserScript(WKUserScript(source: """
+      window.__e = [];
+      const note = m => window.__e.push(String(m).slice(0, 300));
+      addEventListener('error', e => note('E ' + (e.message || (e.target && (e.target.src || e.target.href)) || '') + ' ' + (e.filename || '') + ':' + e.lineno + ' ' + ((e.error && e.error.stack) || '')), true);
+      addEventListener('unhandledrejection', e => note('R ' + ((e.reason && (e.reason.stack || e.reason.message)) || JSON.stringify(e.reason))));
+      const ce = console.error; console.error = (...a) => { note('C ' + a.map(x => (x && x.stack) || String(x)).join(' ')); ce(...a); };
+      """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     webView = WKWebView(frame: .zero, configuration: configuration)
     super.init()
     webView.navigationDelegate = self
@@ -90,7 +97,7 @@ final class TiebaWebReplySender: NSObject {
 
   /// 返回新贴的编号；网页确认已发出但没给编号时返回 nil。
   func send(_ post: Post) async throws -> String? {
-    var parts = URLComponents(string: "http://localhost:8799/f")
+    var parts = URLComponents(string: ProcessInfo.processInfo.environment["PROBE_REAL"] != nil ? "https://tieba.baidu.com/f" : "http://localhost:8799/f")
     parts?.queryItems = [URLQueryItem(name: "kw", value: post.forumName)]
     guard !post.forumName.isEmpty, let url = parts?.url else {
       throw Failure.unavailable("吧信息不完整，请刷新后再试。")
@@ -152,6 +159,11 @@ final class TiebaWebReplySender: NSObject {
       try await Task.sleep(for: .milliseconds(400))
       if let loadError { throw Failure.offline(loadError) }
       let page = await ask(status)
+      let raw: String? = await withCheckedContinuation { c in
+        webView.evaluateJavaScript("JSON.stringify({h:location.href,t:document.title,r:document.readyState,w:innerWidth,v:document.visibilityState,n:document.scripts.length,ua:navigator.userAgent,tp:navigator.maxTouchPoints,b:(document.body&&document.body.innerText||'').slice(0,200),tabs:!!document.querySelector('.main-tab'),bar:!!document.querySelector('.top-bar-wrapper'),e:window.__e})") { v, e in c.resume(returning: (v as? String) ?? "\(String(describing: e))") }
+      }
+      let line = "\(Date()) \(page?.state ?? "nil") \(String(describing: page?.login)) \(page?.ids ?? ["-"]) \(raw ?? "")\n"
+      if let h = fopen("/tmp/shots/web.txt", "a") { fputs(line, h); fclose(h) }
       switch page?.state {
       case "captcha":
         // 用户操作期间不计时，关闭弹窗即取消。
