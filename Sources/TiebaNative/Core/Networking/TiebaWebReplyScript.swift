@@ -60,8 +60,9 @@ enum TiebaWebReplyScript {
     return String(json.dropFirst().dropLast())
   }
 
-  private static func wrap(_ body: String) -> String {
-    "(() => { \(library)\n const run = () => { \(body) }; return JSON.stringify(run()); })()"
+  /// extra：发帖脚本在公共函数之后追加自己的函数。
+  static func wrap(_ body: String, extra: String = "") -> String {
+    "(() => { \(library)\n\(extra)\n const run = () => { \(body) }; return JSON.stringify(run()); })()"
   }
 
   private static let library = #"""
@@ -106,17 +107,29 @@ enum TiebaWebReplyScript {
     return Array.isArray(list) ? list.map(e => String(e.id)) : [];
   };
 
+  const captcha = box => {
+    if (!box) return { state: 'captcha' };
+    const r = box.getBoundingClientRect();
+    return { state: 'captcha', rect: [r.left + scrollX, r.top + scrollY, r.width, r.height] };
+  };
+  // 打开网页时的整页验证。
+  const captchaPage = () => {
+    if (!document.title.includes('安全验证')) return null;
+    return captcha([...document.querySelectorAll('body *')].filter(e => {
+      if (!visible(e) || e.getBoundingClientRect().width < 150) return false;
+      const text = e.innerText || '';
+      return text.includes('安全验证') && text.includes('反馈');
+    }).pop());
+  };
+  // 点了发布以后，网页内弹出的验证。通过后网页会自己接着提交。
+  const captchaPopup = () => {
+    const box = [...document.querySelectorAll('.bioc_popup_wrap .bioc_box_wrap')].filter(visible).pop();
+    return box ? captcha(box) : null;
+  };
+
   const status = () => {
-    if (document.title.includes('安全验证')) {
-      const box = [...document.querySelectorAll('body *')].filter(e => {
-        if (!visible(e) || e.getBoundingClientRect().width < 150) return false;
-        const text = e.innerText || '';
-        return text.includes('安全验证') && text.includes('反馈');
-      }).pop();
-      if (!box) return { state: 'captcha' };
-      const r = box.getBoundingClientRect();
-      return { state: 'captcha', rect: [r.left + scrollX, r.top + scrollY, r.width, r.height] };
-    }
+    const wall = captchaPage();
+    if (wall) return wall;
     const box = document.querySelector('.pc-reply-box');
     if (box && box.__vue__) return { state: 'thread', login: !!box.__vue__.isLogin };
     return { state: 'loading' };
@@ -156,9 +169,7 @@ enum TiebaWebReplyScript {
   };
 
   // 网页的选图按钮会临时创建一个文件输入框。这里接住它，直接放入 App 已选好的图片。
-  const attach = (pid, child, base64, name, type) => {
-    const vm = owner(editorOf(pid, child), 'onSelectImgs');
-    if (!vm) return { state: 'missing' };
+  const pickFile = (select, base64, name, type) => {
     const raw = atob(base64);
     const bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
@@ -171,11 +182,16 @@ enum TiebaWebReplyScript {
       if (String(tag).toLowerCase() === 'input') { input = element; element.click = () => {}; }
       return element;
     };
-    try { vm.onSelectImgs(); } finally { document.createElement = create; }
+    try { select(); } finally { document.createElement = create; }
     if (!input) return { state: 'missing', text: toast() };
     input.files = box.files;
     input.dispatchEvent(new Event('change'));
     return { state: 'attached' };
+  };
+
+  const attach = (pid, child, base64, name, type) => {
+    const vm = owner(editorOf(pid, child), 'onSelectImgs');
+    return vm ? pickFile(() => vm.onSelectImgs(), base64, name, type) : { state: 'missing' };
   };
 
   // ids 为已上传成功的图片。失败时网页不会报错，只是缺图片编号，所以要主动检查。
@@ -205,6 +221,8 @@ enum TiebaWebReplyScript {
 
   const result = (pid, child, before) => {
     if (!window.tiebaLitePublished || !hostOf(pid, child)) return { state: 'gone' };
+    const popup = captchaPopup();
+    if (popup) return popup;
     const editor = editorOf(pid, child);
     const vm = editor && owner(editor, 'selectedFilesInfo');
     const empty = !editor || (textOf(editor) === '' && !(vm && vm.selectedFilesInfo.length));

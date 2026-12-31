@@ -201,6 +201,10 @@ final class TiebaBackgroundSnapshot: Sendable {
   }
 
   func load() {
+    if ProcessInfo.processInfo.environment["PROBE_LOGIN"] != nil {
+      state.withLock { $0.uid = "1"; $0.bduss = "probe" }
+      return
+    }
     guard let stored = readKeychain(), let json = Self.decodePayload(stored) else { return }
     guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { return }
     var next = State()
