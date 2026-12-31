@@ -555,6 +555,29 @@ extension TiebaForumViewController {
     }
   }
 
+  @objc func handleFabLongPress(_ gesture: UILongPressGestureRecognizer) {
+    guard gesture.state == .began, fabHidden == false else { return }
+    composeThread()
+  }
+
+  /// 长按悬浮按钮：在当前吧发布新贴（fork 新增）。
+  func composeThread() {
+    guard isLoggedIn else {
+      promptLogin("请先登录后再发贴")
+      return
+    }
+    TiebaSceneHaptics.fire("press")
+    // 与网页发贴窗口一致：只列普通分区。正在看某个分区时默认选中它。
+    let plates = boards.map(TiebaThreadComposerViewController.plate(of:))
+    TiebaThreadComposerViewController.present(
+      target: .init(
+        forumId: card?.forumId ?? routeForumId, forumName: forumName,
+        plates: plates.compactMap { $0 },
+        plate: plates.indices.contains(currentTab) ? plates[currentTab] : nil),
+      from: presenterViewController
+    ) { [weak self] in self?.refreshFromFab() }
+  }
+
   /// FAB 刷新：回顶 + 重拉当前分段（原实现还伪造 -60 偏移强拉刷新控件，原生不必）。
   func refreshFromFab() {
     scrollForumToTop()

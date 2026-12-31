@@ -99,6 +99,14 @@ extension TiebaForumViewController {
       action: #selector(fabTouchUp),
       for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit]
     )
+    // 识别到长按后系统会取消按钮的触摸，松手不会再触发刷新。
+    fab.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(handleFabLongPress(_:))))
+    fab.accessibilityCustomActions = [
+      UIAccessibilityCustomAction(name: "发布贴子") { [weak self] _ in
+        self?.composeThread()
+        return true
+      },
+    ]
     // C3：iPad + 触控板/鼠标悬停时给一圈圆形指针高亮。
     fabPointer = TiebaPointerInteraction(view: fab, style: .circle(nil))
   }
@@ -119,7 +127,7 @@ extension TiebaForumViewController {
     config.baseForegroundColor = TiebaSimpleRowPalette.default.base.text
     fab.configuration = config
     fab.accessibilityLabel = fabFunction == "back_to_top" ? "回到顶部" : "刷新"
-    fab.accessibilityHint = fabFunction == "back_to_top" ? "双击回到列表顶部" : "双击刷新当前分段"
+    fab.accessibilityHint = fabFunction == "back_to_top" ? "双击回到列表顶部，长按发布贴子" : "双击刷新当前分段，长按发布贴子"
   }
 
   func setFabPresentation(scale: CGFloat, animated: Bool, spring: Bool) {

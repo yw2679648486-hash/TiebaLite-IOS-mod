@@ -14,7 +14,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>TiebaLiteModVersion</key>
-	<string>3.13</string>
+	<string>3.14</string>
 	<key>CFBundleDisplayName</key>
 	<string>贴吧Lite</string>
 	<key>CFBundleExecutable</key>
