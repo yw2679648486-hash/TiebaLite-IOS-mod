@@ -123,6 +123,8 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     // 没有已知主贴卡后，进帖转场走系统原生 push（Hero 配对目标已不存在，
     // 见 TiebaNavigator.armHero），也不再整页压暗；骨架行按常规入场动画出现。
     list.onScroll = { [weak self] scrollView in self?.handleScroll(scrollView) }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(threadDeleted(_:)), name: TiebaThreadDeletion.didDelete, object: nil)
     // C1：松手落点若停在"顶部静止位往下 8pt"之内，直接落到静止位。
     // 移植自上游 submodules/ScrollComponent/Sources/ScrollComponent.swift:100-105（contentOffsetWillCommit）：
     // 本页两处判据都是"是否已在顶部"——浮动栏的 y < contentInset.top + 10 与回顶刷新的
@@ -362,6 +364,17 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
   /// 尾批让帧间隔（约一帧 @60Hz）：把控制权交回布局/CA 提交，尾批测量不与首帧抢核。
   static let firstScreenFrameDelay: Duration = .milliseconds(16)
 
+  // MARK: - 删除自己的帖子
+
+  /// 帖子删掉后这一页没有内容可看了，正停在这里就返回上一页。
+  @objc private func threadDeleted(_ note: Notification) {
+    guard TiebaThreadDeletion.threadId(from: note) == threadId,
+      let nav = navigationController, let top = nav.topViewController,
+      top === self || top === parent, nav.presentedViewController == nil
+    else { return }
+    TiebaNavigator.shared.goBack()
+  }
+
   // MARK: - 列表事件
 
   override func handlePostEvent(_ index: Int, _ event: TiebaPostRowEvent) {
@@ -389,8 +402,14 @@ final class TiebaThreadViewController: TiebaPostListPageController, TiebaNativeS
     case .copyLink:
       copyLink(postId: post.id)
     case .delete:
-      // 本 App 只读，不提供删除写的入口；旧事件保留兼容但无动作。
-      break
+      // 只有自己发的主贴会发这个事件（见 TiebaPostRowView.deleteThreadAction）。
+      guard let thread, post.id == mainPost?.id, post.authorId == TiebaBackgroundSnapshot.shared.uid
+      else { return }
+      TiebaThreadDeletion.confirm(
+        .init(
+          threadId: threadId, forumId: thread.forumId,
+          forumName: thread.forumName, title: thread.title),
+        from: self)
     case .subPosts(let focusId):
       openSubPosts(post, focusId: focusId)
     case .image(let mediaIndex, let rect):

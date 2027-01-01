@@ -202,6 +202,12 @@ extension TiebaForumViewController {
       blockAuthor(item)
     case "dislike":
       presentDislikeSheet(item, index: index)
+    case "delete":
+      TiebaThreadDeletion.confirm(
+        .init(
+          threadId: item.id, forumId: item.forumId.isEmpty ? (card?.forumId ?? "") : item.forumId,
+          forumName: item.forumName, title: item.title),
+        from: self)
     case "copy-title":
       guard !item.title.isEmpty else { return }
       TiebaClipboard.setString(item.title)
@@ -227,6 +233,25 @@ extension TiebaForumViewController {
         sourceRect: CGRect(x: view.bounds.midX, y: view.bounds.maxY - 40, width: 1, height: 1)
       )
     }
+  }
+
+  // MARK: - 删除自己的帖子
+
+  @objc func threadDeleted(_ note: Notification) {
+    guard let id = TiebaThreadDeletion.threadId(from: note),
+      buckets.contains(where: { $0.contains { $0.id == id } })
+    else { return }
+    let remove: () -> Void = { [weak self] in
+      guard let self else { return }
+      for tab in buckets.indices { buckets[tab].removeAll { $0.id == id } }
+      rowInputsVersion += 1
+      publish(fresh: true)
+      if makeTypedInputs().isEmpty { showState(.empty) }
+    }
+    guard let index = cachedInputs().firstIndex(where: { $0.item.id == id }),
+      let board = boardLists[currentTab]
+    else { return remove() }
+    board.content.collapseRowThen(atIndex: index, remove: remove)
   }
 
   // MARK: - 行动作

@@ -312,6 +312,8 @@ public nonisolated struct TiebaTypedFeedRowOptions: Hashable, Sendable {
   public var imageGridLayout: Bool
   public var cardContextMenu: Bool
   public var hideActions: Bool
+  /// 长按菜单里给这个账号自己的帖子加「删除帖子」；空 = 不加（页面必须接线 "delete"）。
+  public var deletableUid: String
 
   public init(
     hideMedia: Bool = false,
@@ -323,7 +325,8 @@ public nonisolated struct TiebaTypedFeedRowOptions: Hashable, Sendable {
     imageContextMenu: Bool = true,
     imageGridLayout: Bool = false,
     cardContextMenu: Bool = false,
-    hideActions: Bool = false
+    hideActions: Bool = false,
+    deletableUid: String = ""
   ) {
     self.hideMedia = hideMedia
     self.showIpLocation = showIpLocation
@@ -335,13 +338,15 @@ public nonisolated struct TiebaTypedFeedRowOptions: Hashable, Sendable {
     self.imageGridLayout = imageGridLayout
     self.cardContextMenu = cardContextMenu
     self.hideActions = hideActions
+    self.deletableUid = deletableUid
   }
 
   public static func current(
     closeMenuOptions: [String] = ["dislike", "block", "block-forum", "copy-title"],
     imageContextMenu: Bool = true,
     cardContextMenu: Bool = true,
-    hideActions: Bool = false
+    hideActions: Bool = false,
+    deletableUid: String = ""
   ) -> TiebaTypedFeedRowOptions {
     TiebaTypedFeedRowOptions(
       hideMedia: TiebaPreferenceSnapshot.bool("hideMedia", default: false),
@@ -353,7 +358,8 @@ public nonisolated struct TiebaTypedFeedRowOptions: Hashable, Sendable {
       imageContextMenu: imageContextMenu,
       imageGridLayout: TiebaPreferenceSnapshot.bool("imageGridLayout", default: false),
       cardContextMenu: cardContextMenu,
-      hideActions: hideActions
+      hideActions: hideActions,
+      deletableUid: deletableUid
     )
   }
 }
@@ -383,6 +389,12 @@ public nonisolated struct TiebaTypedFeedRowInput: Hashable, Sendable {
     self.highlightQuery = highlightQuery
     self.searchCard = searchCard
     self.flushContent = flushContent
+  }
+
+  /// 这一行是不是当前账号自己发的帖子。回复卡的作者是回复者，不算。
+  public var canDelete: Bool {
+    guard !options.deletableUid.isEmpty, item.authorId == options.deletableUid, !item.isAd else { return false }
+    return item.postId.isEmpty || item.firstPostId.isEmpty || item.postId == item.firstPostId
   }
 
   /// 零字典遍历的 64 位内容指纹（直接混排强类型字段，比递归字典哈希快 ~30x）。
@@ -439,6 +451,7 @@ public nonisolated struct TiebaTypedFeedRowInput: Hashable, Sendable {
     mix(options.imageContextMenu ? 1 : 0)
     mix(options.cardContextMenu ? 1 : 0)
     mix(options.hideActions ? 1 : 0)
+    mix(canDelete ? 1 : 0)
     mixStr(timeType)
     mixStr(highlightQuery)
     mix(searchCard ? 1 : 0)

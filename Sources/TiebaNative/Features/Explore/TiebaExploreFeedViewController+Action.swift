@@ -92,6 +92,12 @@ extension TiebaExploreFeedViewController {
       blockAuthor(item)
     case "block-forum":
       blockForum(item)
+    case "delete":
+      TiebaThreadDeletion.confirm(
+        .init(
+          threadId: item.resolvedThreadTarget().threadId, forumId: item.forumId,
+          forumName: item.forumName, title: item.title, verifiesAuthor: true),
+        from: self)
     case "copy-title":
       guard !item.title.isEmpty else { return }
       TiebaClipboard.setString(item.title)
@@ -221,6 +227,23 @@ extension TiebaExploreFeedViewController {
       showState(emptyState, animated: true)
     } else {
       publishFresh()
+    }
+  }
+
+  // MARK: - 删除自己的帖子
+
+  @objc func threadDeleted(_ note: Notification) {
+    guard let id = TiebaThreadDeletion.threadId(from: note),
+      let index = items.firstIndex(where: { $0.resolvedThreadTarget().threadId == id })
+    else { return }
+    list.collapseRowThen(atIndex: index) { [weak self] in
+      guard let self else { return }
+      self.items.removeAll { $0.resolvedThreadTarget().threadId == id }
+      if self.items.isEmpty {
+        self.showState(self.emptyState, animated: true)
+      } else {
+        self.publishFresh()
+      }
     }
   }
 

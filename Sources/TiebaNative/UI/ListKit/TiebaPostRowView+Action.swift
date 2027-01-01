@@ -140,20 +140,39 @@ extension TiebaPostRowView {
   func allowsRowBlankLongPress(at point: CGPoint) -> Bool {
     // 回复与楼中楼页的父楼卡都支持「长按空白处」菜单：这两类行都不再有 ⋯，
     // 复制内容/分享链接的唯一入口就是长按。
-    guard let model, model.plan.role == .reply || model.plan.role == .context else { return false }
+    // 自己发的主贴也开：长按空白处能删除。
+    guard let model, model.plan.role == .reply || model.plan.role == .context || canDeleteThread else { return false }
     guard let hit = hitTest(point, with: nil) else { return false }
     var node: UIView? = hit
     while let current = node, current !== self {
       if current is UIControl || current is UIImageView || current is UITextView {
         return false
       }
-      if current is TiebaImmediateTextNode { return false }
+      if current is TiebaImmediateTextNode || current === titleLabel { return false }
       // 正文选择节点对自身 bounds 内全部点返回 self（它自己管 0.3s 选词长按），
       // 若不排除，回复正文会被判成"空白"从而和选词手势抢同一个菜单。
       if current is TiebaTextSelectionNode { return false }
       node = current.superview
     }
     return true
+  }
+
+  /// 这一行是自己发的帖子的主贴。
+  private var canDeleteThread: Bool {
+    guard let model else { return false }
+    return model.plan.role == .hero && model.isMain && model.canDelete
+  }
+
+  /// 主贴的三处长按（空白、标题、正文选字）共用的「删除帖子」；不是自己的帖子为 nil。
+  private func deleteThreadAction() -> UIAction? {
+    guard canDeleteThread, let postId = model?.post.id else { return nil }
+    return UIAction(
+      title: "删除帖子", image: UIImage(systemName: "trash"), attributes: .destructive
+    ) { [weak self] _ in
+      guard let self, self.canDeleteThread, self.model?.post.id == postId else { return }
+      self.textSelectionNode?.cancelSelection()
+      self.onEvent?(.delete)
+    }
   }
 
   @objc func handleRowBlankLongPress(_ recognizer: UILongPressGestureRecognizer) {
@@ -164,6 +183,18 @@ extension TiebaPostRowView {
     guard TiebaDecelerationGuard.shouldAllowLongPress(at: point, in: self) else { return }
     TiebaSceneHaptics.fire("long-press")
     guard let postId = model?.post.id else { return }
+    if let delete = deleteThreadAction() {
+      rowBlankMenu = UIMenu(children: [
+        UIAction(title: "复制内容", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+          self?.onEvent?(.copyContent)
+        },
+        delete,
+      ])
+      rowBlankMenuInteraction?.presentEditMenu(
+        with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point)
+      )
+      return
+    }
     rowBlankMenu = UIMenu(children: [
       UIAction(title: "回复", image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in
         self?.onEvent?(.reply(postId: postId))
@@ -185,11 +216,13 @@ extension TiebaPostRowView {
     let text = titleLabel.attributedText?.string ?? titleLabel.text ?? ""
     guard text.isEmpty == false else { return }
     TiebaSceneHaptics.fire("long-press")
-    titleMenu = UIMenu(children: [
+    var actions = [
       UIAction(title: "复制标题", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
         self?.onEvent?(.copyTitle)
       }
-    ])
+    ]
+    if let delete = deleteThreadAction() { actions.append(delete) }
+    titleMenu = UIMenu(children: actions)
     titleMenuInteraction?.presentEditMenu(
       with: UIEditMenuConfiguration(
         identifier: nil,
@@ -342,9 +375,12 @@ extension TiebaPostRowView {
 
   /// 选择菜单：交给系统的 UIEditMenuInteraction 呈现（与系统文本框同一套观感），菜单项由选择层给。
   func presentSelectionMenu(on anchor: UIView, rect: CGRect, items: [TiebaTextSelectionMenuItem]) {
-    selectionMenu = UIMenu(children: items.map { item in
+    var actions = items.map { item in
       UIAction(title: item.title) { _ in item.action() }
-    })
+    }
+    // 排在「拷贝」后面：菜单是横排的，放最后要翻页才看得到。
+    if let delete = deleteThreadAction() { actions.insert(delete, at: min(1, actions.count)) }
+    selectionMenu = UIMenu(children: actions)
     // anchor 就是交互挂在的选择层；交互在装配期已 add（见 buildSubviews），这里只负责弹。
     // 矩形 rect 也在选择层坐标里（的选择高亮矩形），present 时才 add 有注册时序风险。
     selectionMenuInteraction?.presentEditMenu(

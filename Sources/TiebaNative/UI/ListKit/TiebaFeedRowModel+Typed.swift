@@ -423,6 +423,7 @@ extension TiebaFeedRowModel {
       menuOptions: menuOptions,
       showsImageContextMenu: options.imageContextMenu,
       showsCardContextMenu: options.cardContextMenu,
+      canDelete: input.canDelete,
       geometry: geometry,
       blocks: blocks,
       plan: plan,

@@ -64,6 +64,8 @@ extension TiebaUserProfileViewController {
       handleHeaderAction(action: action, payload: payload)
     case .rowTap(let index, let region, let actionIndex):
       handleRowTap(index: index, region: region, actionIndex: actionIndex)
+    case .menuAction(let index, let action):
+      handleMenuAction(index: index, action: action)
     case .reachEnd, .footerTap:
       loadMore()
     case .refreshRequested:
@@ -188,6 +190,56 @@ extension TiebaUserProfileViewController {
       }
     default:
       openThread(item)
+    }
+  }
+
+  // MARK: - 长按菜单（fork 新增：自己的帖子可删除）
+
+  func handleMenuAction(index: Int, action: String) {
+    let contentIndex = index - (forumCardRow == nil ? 0 : 1)
+    guard rows.indices.contains(contentIndex), case .feed(let input) = rows[contentIndex] else { return }
+    let item = input.item
+    switch action {
+    case "share":
+      shareThread(item)
+    case "copy-content":
+      let text = item.plainTextForCopy
+      guard !text.isEmpty else { return }
+      TiebaClipboard.setString(text)
+      TiebaSceneHaptics.fire("action-success")
+      TiebaStatusPill.shared.show(message: "已复制帖子内容", style: .success)
+    case "copy-title":
+      guard !item.title.isEmpty else { return }
+      TiebaClipboard.setString(item.title)
+      TiebaStatusPill.shared.show(message: "已复制标题", style: .success)
+    case "delete":
+      guard input.canDelete else { return }
+      TiebaThreadDeletion.confirm(
+        .init(
+          threadId: item.threadId, forumId: item.forumId,
+          forumName: item.forumName, title: item.title),
+        from: self)
+    default:
+      break
+    }
+  }
+
+  private func threadRowIndex(_ id: String) -> Int? {
+    guard activeTab == "threads" else { return nil }
+    return rows.firstIndex {
+      if case .feed(let input) = $0 { return input.item.threadId == id }
+      return false
+    }
+  }
+
+  @objc func threadDeleted(_ note: Notification) {
+    guard let id = TiebaThreadDeletion.threadId(from: note), let index = threadRowIndex(id) else { return }
+    list.collapseRowThen(atIndex: index + (forumCardRow == nil ? 0 : 1)) { [weak self] in
+      // 动画期间可能翻页或切了分栏，重新找位置；rows 与 rowItems 严格同序。
+      guard let self, let current = self.threadRowIndex(id) else { return }
+      self.rows.remove(at: current)
+      if self.rowItems.indices.contains(current) { self.rowItems.remove(at: current) }
+      self.publish(fresh: true)
     }
   }
 

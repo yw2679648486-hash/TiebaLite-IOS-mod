@@ -169,6 +169,8 @@ final class TiebaForumViewController: UIViewController, TiebaNativeScreen {
       guard self.pagingBuilt else { return }
       self.publish(fresh: true)
     }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(threadDeleted(_:)), name: TiebaThreadDeletion.didDelete, object: nil)
     fabFunction = TiebaPreferenceSnapshot.string("forumFabFunction") ?? "refresh"
     stateView.isHidden = true
     stateView.isDark = TiebaChromeTheme.current.dark

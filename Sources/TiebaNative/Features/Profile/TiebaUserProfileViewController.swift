@@ -76,6 +76,8 @@ final class TiebaUserProfileViewController: UIViewController, TiebaNativeScreen 
     applyPalette()
     forumContext = TiebaUserCardBridge.consumeProfileContext(matching: uid)
     list.onListEvent = { [weak self] event in self?.handleEvent(event) }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(threadDeleted(_:)), name: TiebaThreadDeletion.didDelete, object: nil)
     list.isHidden = true
     stateView.isHidden = true
     skeletonView.isHidden = true

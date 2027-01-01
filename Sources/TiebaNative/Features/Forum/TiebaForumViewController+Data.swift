@@ -198,7 +198,7 @@ extension TiebaForumViewController {
   func rowVersionString() -> String {
     let options = TiebaTypedFeedRowOptions.current(closeMenuOptions: ["dislike", "block"])
     let video = TiebaPreferenceSnapshot.bool("blockVideo", default: false)
-    return "\(video)|\(rowInputsVersion)|\(TiebaBlockStore.changeVersion)|\(options.hideMedia)|\(options.showIpLocation)|\(options.imageGridLayout)|\(options.fontScale)|\(options.showBothUsername)|\(options.timestampStyle)"
+    return "\(video)|\(rowInputsVersion)|\(TiebaBlockStore.changeVersion)|\(options.hideMedia)|\(options.showIpLocation)|\(options.imageGridLayout)|\(options.fontScale)|\(options.showBothUsername)|\(options.timestampStyle)|\(TiebaBackgroundSnapshot.shared.uid)"
   }
 
   func makeTypedInputs() -> [TiebaTypedFeedRowInput] {
@@ -207,7 +207,8 @@ extension TiebaForumViewController {
     let options = TiebaTypedFeedRowOptions.current(
       closeMenuOptions: ["dislike", "block"],
       imageContextMenu: true,
-      cardContextMenu: true
+      cardContextMenu: true,
+      deletableUid: TiebaBackgroundSnapshot.shared.uid
     )
     let blockFilter = TiebaPostBlockFilter.load()
     let timeType = semantics(currentTab).timeType

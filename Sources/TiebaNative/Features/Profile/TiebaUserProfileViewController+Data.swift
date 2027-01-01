@@ -134,10 +134,14 @@ extension TiebaUserProfileViewController {
         isThread: tab == "threads",
         detail: detail
       )
+      // 只有自己的「贴子」分栏能长按删除；「回复」分栏的编号是别人的帖子，不能开。
+      let myUid = TiebaBackgroundSnapshot.shared.uid
+      let ownThreads = tab == "threads" && !myUid.isEmpty && uid == myUid
       let options = TiebaTypedFeedRowOptions.current(
         closeMenuOptions: ["block", "copy-title"],
         imageContextMenu: true,
-        cardContextMenu: false
+        cardContextMenu: ownThreads,
+        deletableUid: ownThreads ? myUid : ""
       )
       let prepared: [TiebaTypedKindRow] = result.items.map { item in
         .feed(TiebaTypedFeedRowInput(

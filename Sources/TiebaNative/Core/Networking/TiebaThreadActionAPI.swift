@@ -170,7 +170,7 @@ enum TiebaThreadActionAPI {
     } else {
       _ = try await TiebaSocialAPI.signedPost(path: "/c/c/bawu/delthread", fields: [
         "fid": forumId, "word": forumName, "z": threadId,
-        "src": "1", "is_vipdel": "0", "delete_my_thread": "1", "tbs": tbs,
+        "src": "1", "is_vipdel": "0", "delete_my_thread": "1", "is_frs_mask": "0", "tbs": tbs,
       ])
     }
   }

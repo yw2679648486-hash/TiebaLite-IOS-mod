@@ -112,6 +112,8 @@ final class TiebaExploreFeedViewController: UIViewController, TiebaTabReselectab
     // 触摸穿透：状态层只负责画，手势落到底下仍可见的列表上（下拉刷新不被空态挡住）。
     stateView.isUserInteractionEnabled = false
     list.onListEvent = { [weak self] event in self?.handleEvent(event) }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(threadDeleted(_:)), name: TiebaThreadDeletion.didDelete, object: nil)
     list.onScroll = { [weak self] scrollView in
       guard let self else { return }
       self.observedListScrollView = scrollView

@@ -146,6 +146,7 @@ extension TiebaFeedRowView {
   /// 菜单项固定四项，动作经 onMenuAction 回传页面（与右上角「更多」同一出口）：
   /// "share" 分享帖子 · "copy-content" 复制帖子内容 · "dislike" 不感兴趣 ·
   /// "block" 屏蔽作者 —— **启用本菜单的页面必须四个都接线**。
+  /// 自己的帖子（model.canDelete）后两项换成 "delete" 删除帖子。
   func syncCardMenuInteraction() {
     // 交互只在首次启用时挂一次：之后只切开关（delegate 首行 guard showsCardContextMenu），
     // 不再随「换行 / 换页 / 关闭菜单」反复 add/remove —— 那会重建系统手势识别器。
@@ -317,13 +318,23 @@ extension TiebaFeedRowView: UIContextMenuInteractionDelegate {
     let actionProvider: UIContextMenuActionProvider = { [weak self] _ in
       // 手势到菜单呈现之间行被换掉 → 整套菜单作废（菜单项属于另一张帖子）。
       guard let self, self.cardMenuIdentity == identity else { return nil }
-      let actions: [UIAction] = [
+      var actions: [UIAction] = [
         UIAction(title: "分享帖子", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
           self?.emitCardMenuAction("share", identity: identity)
         },
         UIAction(title: "复制帖子内容", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
           self?.emitCardMenuAction("copy-content", identity: identity)
         },
+      ]
+      if self.model?.canDelete == true {
+        actions.append(UIAction(
+          title: "删除帖子", image: UIImage(systemName: "trash"), attributes: .destructive
+        ) { [weak self] _ in
+          self?.emitCardMenuAction("delete", identity: identity)
+        })
+        return UIMenu(children: actions)
+      }
+      actions += [
         UIAction(title: "不感兴趣", image: UIImage(systemName: "hand.thumbsdown")) { [weak self] _ in
           self?.emitCardMenuAction("dislike", identity: identity)
         },

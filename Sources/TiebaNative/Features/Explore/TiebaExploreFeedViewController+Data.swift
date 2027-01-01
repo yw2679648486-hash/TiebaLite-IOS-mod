@@ -250,7 +250,8 @@ extension TiebaExploreFeedViewController {
     let options = TiebaTypedFeedRowOptions.current(
       closeMenuOptions: ["dislike", "block", "block-forum", "copy-title"],
       imageContextMenu: true,
-      cardContextMenu: true
+      cardContextMenu: true,
+      deletableUid: TiebaBackgroundSnapshot.shared.uid
     )
     return items.map { item in
       TiebaTypedFeedRowInput(

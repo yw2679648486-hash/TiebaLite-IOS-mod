@@ -146,6 +146,8 @@ public nonisolated final class TiebaFeedRowModel: @unchecked Sendable {
   /// **默认关**（与 imageContextMenu 缺省开不同）：四个动作全由页面侧执行，没接线的
   /// 页面挂上就是死按钮——所以只认显式下发的 cardContextMenu（动态流/吧页各一处）。
   public let showsCardContextMenu: Bool
+  /// 自己发的帖子：长按菜单给「删除帖子」，不给「不感兴趣 / 屏蔽作者」。
+  public let canDelete: Bool
 
   // ── 绘制缓存（internal：仅同模块的 TiebaFeedRowView 消费）──
   let geometry: TiebaFeedRowLayout.Geometry
@@ -210,6 +212,7 @@ public nonisolated final class TiebaFeedRowModel: @unchecked Sendable {
     menuOptions: [String],
     showsImageContextMenu: Bool,
     showsCardContextMenu: Bool,
+    canDelete: Bool,
     geometry: TiebaFeedRowLayout.Geometry,
     blocks: TiebaFeedRowBlocks,
     plan: TiebaFeedRowLayoutPlan,
@@ -271,6 +274,7 @@ public nonisolated final class TiebaFeedRowModel: @unchecked Sendable {
     self.menuOptions = menuOptions
     self.showsImageContextMenu = showsImageContextMenu
     self.showsCardContextMenu = showsCardContextMenu
+    self.canDelete = canDelete
     self.geometry = geometry
     self.blocks = blocks
     self.plan = plan
